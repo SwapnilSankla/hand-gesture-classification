@@ -1,14 +1,32 @@
-"""Box geometry and training windows for the Track A hand detector."""
+"""HOG windows and multiscale detection for Track A."""
 
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from math import ceil
 from random import Random
 
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+from numpy.typing import NDArray
 from PIL import Image
+from skimage.feature import hog
+from sklearn.svm import LinearSVC
 
 type Box = tuple[float, float, float, float]
 type PixelBox = tuple[int, int, int, int]
 
 WINDOW_SIZE = 64
+CELL_SIZE = 8
+BLOCK_SIZE = 2
+STRIDE = 16
+PYRAMID_SCALE = 1.25
+
+
+@dataclass(frozen=True)
+class ScoredWindow:
+    box: Box
+    score: float
+    features: NDArray[np.float32]
 
 
 def box_iou(first: Box, second: Box) -> float:
@@ -69,3 +87,60 @@ def crop_detection_window(photo: Image.Image, box: PixelBox) -> Image.Image:
     """Prepare a grayscale window at the detector's fixed input size."""
     grayscale = photo.crop(box).convert("L")
     return grayscale.resize((WINDOW_SIZE, WINDOW_SIZE), Image.Resampling.BILINEAR)
+
+
+def hog_blocks(grayscale: Image.Image) -> NDArray[np.float32]:
+    """Compute HOG blocks using the same settings for training and scanning."""
+    return hog(
+        np.asarray(grayscale, dtype=np.float32),
+        orientations=9,
+        pixels_per_cell=(CELL_SIZE, CELL_SIZE),
+        cells_per_block=(BLOCK_SIZE, BLOCK_SIZE),
+        block_norm="L2-Hys",
+        feature_vector=False,
+    )
+
+
+def scan_windows(photo: Image.Image, model: LinearSVC) -> Iterator[ScoredWindow]:
+    """Yield positive-margin windows in the original photo's pixel coordinates."""
+    level = photo.convert("L")
+    width, height = photo.size
+    blocks_per_window = WINDOW_SIZE // CELL_SIZE - BLOCK_SIZE + 1
+    step = STRIDE // CELL_SIZE
+    weights = model.coef_[0].astype(np.float32)
+    intercept = np.float32(model.intercept_[0])
+
+    while min(level.size) >= WINDOW_SIZE:
+        # Compute the HOG map once per scale so overlapping windows share blocks.
+        blocks = hog_blocks(level)
+        views = sliding_window_view(blocks, (blocks_per_window, blocks_per_window), axis=(0, 1))
+        windows = np.moveaxis(views[::step, ::step], (-2, -1), (2, 3))
+        features = windows.reshape(*windows.shape[:2], weights.size)
+        scores = np.einsum("ijk,k->ij", features, weights) + intercept
+
+        scale_x, scale_y = width / level.width, height / level.height
+        for row, column in np.argwhere(scores > 0):
+            x, y = int(column) * STRIDE, int(row) * STRIDE
+            box = (x * scale_x, y * scale_y, (x + WINDOW_SIZE) * scale_x, (y + WINDOW_SIZE) * scale_y)
+            yield ScoredWindow(box, float(scores[row, column]), features[row, column])
+
+        next_size = (int(level.width / PYRAMID_SCALE), int(level.height / PYRAMID_SCALE))
+        level = level.resize(next_size, Image.Resampling.BILINEAR)
+
+
+def non_maximum_suppression(
+    windows: Iterable[ScoredWindow], *, iou_threshold: float = 0.3, limit: int | None = None
+) -> list[ScoredWindow]:
+    """Keep higher-scoring windows and suppress nearby duplicates."""
+    selected: list[ScoredWindow] = []
+    for window in sorted(windows, key=lambda item: item.score, reverse=True):
+        if all(box_iou(window.box, prior.box) <= iou_threshold for prior in selected):
+            selected.append(window)
+            if len(selected) == limit:
+                break
+    return selected
+
+
+def detect_hands(photo: Image.Image, model: LinearSVC) -> list[ScoredWindow]:
+    """Return scored hand locations after suppressing overlapping windows."""
+    return non_maximum_suppression(scan_windows(photo, model))
