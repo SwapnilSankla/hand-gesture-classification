@@ -1,0 +1,175 @@
+"""Train and score the course's Track A HOG and linear SVM baseline."""
+
+import argparse
+import csv
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from random import Random
+from time import perf_counter
+
+import joblib
+import numpy as np
+from numpy.typing import NDArray
+from PIL import Image
+from sklearn.svm import LinearSVC
+
+from .data import HandAnnotation, normalized_box_to_pixels, read_annotations, split_by_person
+from .detection import (
+    Box,
+    box_iou,
+    crop_detection_window,
+    detect_hands,
+    hog_blocks,
+    non_maximum_suppression,
+    sample_training_windows,
+    scan_windows,
+)
+
+
+@dataclass(frozen=True)
+class LocalPrediction:
+    image_id: str
+    box_xywh: Box
+    iou: float
+    detected: bool
+
+
+def image_path(photos: Path, row: HandAnnotation) -> Path:
+    return photos / f"{row.image_id}.jpg"
+
+
+def annotated_box(row: HandAnnotation, image_size: tuple[int, int]) -> Box:
+    """Convert the annotation to pixel edges without rounding for IoU scoring."""
+    x, y, w, h = row.box
+    width, height = image_size
+    return x * width, y * height, (x + w) * width, (y + h) * height
+
+
+def initial_features(
+    photos: Path, rows: list[HandAnnotation], rng: Random
+) -> tuple[list[NDArray[np.float32]], list[int]]:
+    features: list[NDArray[np.float32]] = []
+    labels: list[int] = []
+    for row in rows:
+        with Image.open(image_path(photos, row)) as photo:
+            truth = normalized_box_to_pixels(row.box, photo.size)
+            hand, background = sample_training_windows(truth, photo.size, rng)
+            features.append(hog_blocks(crop_detection_window(photo, hand)).ravel())
+            labels.append(1)
+            for box in background:
+                features.append(hog_blocks(crop_detection_window(photo, box)).ravel())
+                labels.append(0)
+    return features, labels
+
+
+def mine_hard_negatives(
+    photos: Path, rows: list[HandAnnotation], model: LinearSVC
+) -> list[NDArray[np.float32]]:
+    negatives: list[NDArray[np.float32]] = []
+    for index, row in enumerate(rows, start=1):
+        with Image.open(image_path(photos, row)) as photo:
+            truth = annotated_box(row, photo.size)
+            false_positives = (
+                window for window in scan_windows(photo, model) if box_iou(window.box, truth) < 0.1
+            )
+            distinct = non_maximum_suppression(false_positives, limit=3)
+            negatives.extend(window.features.copy() for window in distinct)
+        if index % 100 == 0:
+            print(f"  Scanned {index:,}/{len(rows):,} training photos.", flush=True)
+    return negatives
+
+
+def score_photos(
+    photos: Path, rows: list[HandAnnotation], model: LinearSVC
+) -> tuple[list[LocalPrediction], float]:
+    results: list[LocalPrediction] = []
+    detection_seconds = 0.0
+    for index, row in enumerate(rows, start=1):
+        with Image.open(image_path(photos, row)) as photo:
+            start = perf_counter()
+            detections = detect_hands(photo, model)
+            detection_seconds += perf_counter() - start
+            if detections:
+                left, top, right, bottom = detections[0].box
+                width, height = photo.size
+                iou = box_iou(detections[0].box, annotated_box(row, photo.size))
+                box = (left / width, top / height, (right - left) / width, (bottom - top) / height)
+                result = LocalPrediction(row.image_id, box, iou, True)
+            else:
+                result = LocalPrediction(row.image_id, (0.0, 0.0, 0.0, 0.0), 0.0, False)
+            results.append(result)
+        if index % 100 == 0:
+            print(f"  Scored {index:,}/{len(rows):,} local test photos.", flush=True)
+    return results, detection_seconds
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
+    parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_a_baseline"))
+    parser.add_argument("--train-photos", type=int, default=400)
+    parser.add_argument("--test-photos", type=int, default=400, help="Use 0 for the entire local test split.")
+    args = parser.parse_args()
+
+    seed = 42
+    rng = Random(seed)
+    all_rows = list(read_annotations(args.data_dir / "train.csv"))
+    train, test = split_by_person(all_rows, test_size=0.2, seed=seed)
+    if not 0 < args.train_photos <= len(train) or not 0 <= args.test_photos <= len(test):
+        parser.error("Photo counts must fit the corresponding split. Training requires at least one photo.")
+    train_sample = rng.sample(train, args.train_photos)
+    test_sample = Random(seed).sample(test, args.test_photos) if args.test_photos else test
+    train_people = {row.user_id for row in train_sample}
+    test_people = {row.user_id for row in test_sample}
+    if train_people & test_people:
+        raise ValueError("The training and local test photos contain the same people.")
+
+    photos = args.data_dir / "photos/train"
+    print(f"Extracting HOG features from {len(train_sample):,} training photos.", flush=True)
+    features, labels = initial_features(photos, train_sample, rng)
+    initial_negatives = labels.count(0)
+    if not initial_negatives:
+        raise ValueError("No background windows fit the sampled training photos.")
+    model = LinearSVC(C=0.01, random_state=seed)
+    model.fit(np.stack(features), labels)
+
+    print("Mining false positives on the training photos.", flush=True)
+    hard_negatives = mine_hard_negatives(photos, train_sample, model)
+    print(f"Retraining with {len(hard_negatives):,} mined negative windows.", flush=True)
+    features.extend(hard_negatives)
+    labels.extend([0] * len(hard_negatives))
+    model.fit(np.stack(features), labels)
+
+    print(f"Scoring {len(test_sample):,} of {len(test):,} local test photos.", flush=True)
+    results, detection_seconds = score_photos(photos, test_sample, model)
+    ious = np.asarray([prediction.iou for prediction in results])
+    metrics = {
+        "seed": seed,
+        "train_photos": len(train_sample),
+        "train_people": len(train_people),
+        "initial_negative_windows": initial_negatives,
+        "hard_negative_windows": len(hard_negatives),
+        "local_test_photos": len(test_sample),
+        "local_test_photos_available": len(test),
+        "local_test_people": len(test_people),
+        "shared_people": 0,
+        "mean_iou": float(ious.mean()),
+        "fraction_iou_at_least_0_5": float((ious >= 0.5).mean()),
+        "fraction_iou_at_least_0_75": float((ious >= 0.75).mean()),
+        "missed_detections": sum(not prediction.detected for prediction in results),
+        "detection_ms_per_image": 1000 * detection_seconds / len(results),
+    }
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    joblib.dump(model, args.output_dir / "model.joblib")
+    (args.output_dir / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+    with (args.output_dir / "local_predictions.csv").open("w", encoding="utf-8", newline="") as output:
+        writer = csv.writer(output)
+        writer.writerow(["image_id", "x", "y", "w", "h", "iou", "detected"])
+        writer.writerows((row.image_id, *row.box_xywh, row.iou, row.detected) for row in results)
+    print(f"Mean IoU: {metrics['mean_iou']:.4f}")
+    print(f"Model and local test results saved to {args.output_dir}")
+
+
+if __name__ == "__main__":
+    main()

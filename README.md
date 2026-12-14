@@ -1,5 +1,22 @@
 This is the code repository for building an end to end pipeline of detecting the hand in the given image and then classifying the hand position into a gesture.
 
+## Track A baseline
+
+Extract the course's Track A data as shown in the Track B instructions below. Run the following from the repository root.
+
+```sh
+uv sync --locked
+uv run --locked python -m hand_gesture_classification.train_track_a
+```
+
+The runner uses the same person-grouped split as Track B. It samples 400 training photos and 400 local test photos by default. It trains a linear SVM on HOG features, adds up to three distinct false positives per training photo as hard negatives, and retrains once. At inference, it downsamples images by 1.25 at each pyramid level and scans with a 16-pixel stride, sharing the HOG blocks of overlapping windows at the same scale. It suppresses overlapping detections and scores the highest-confidence box with a positive SVM margin. Missed detections score zero.
+
+Use `--train-photos N` or `--test-photos N` to change the sample sizes. Use `--test-photos 0` to score the entire local test split. That run takes longer because the detector scans each full photo. The `--data-dir` and `--output-dir` flags work as they do for Track B.
+
+The default output directory, `artifacts/track_a_baseline/`, contains the model, aggregate metrics, and `local_predictions.csv` with each local test photo's box and IoU. The CSV is for inspecting errors locally.
+
+The reference run scored **0.0082 mean IoU** on the 400-photo local test sample, with **384 missed detections**. Four photos reached IoU ≥ 0.5 and one reached IoU ≥ 0.75.
+
 ## Track B baseline
 
 ### 1. Prepare the data
