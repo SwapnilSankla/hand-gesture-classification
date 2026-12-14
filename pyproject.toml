@@ -7,7 +7,12 @@ authors = [
     { email = "swapnil.sankla@gmail.com" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "joblib>=1.6.0",
+    "numpy>=2.5.5",
+    "pillow>=13.0.0",
+    "scikit-learn>=1.10.0",
+]
 
 [project.scripts]
 hand-gesture-classification = "hand_gesture_classification:main"
