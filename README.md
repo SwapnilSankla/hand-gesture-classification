@@ -6,20 +6,28 @@ Extract the course's Track A data as shown in the Track B instructions below. Ru
 
 ```sh
 uv sync --locked
-uv run --locked python -m hand_gesture_classification.train_track_a
+uv run --locked python -m hand_gesture_classification.train_track_a \
+  --train-photos 10000 --test-photos 400 --mining-workers 6 \
+  --output-dir artifacts/track_a_10000
 ```
 
-The runner uses the same person-grouped split as Track B. It samples 400 training photos and 400 local test photos by default. It trains a linear SVM on HOG features, adds up to three distinct false positives per training photo as hard negatives, and retrains once. At inference, it downsamples images by 1.25 at each pyramid level and scans with a 16-pixel stride, sharing the HOG blocks of overlapping windows at the same scale. It suppresses overlapping detections and scores the highest-confidence box with a positive SVM margin. Missed detections score zero.
+The reference run uses 10,000 training photos and 400 local test photos from the same person-grouped split as Track B. It trains `LinearSVC(C=0.01)` on HOG features, adds up to three distinct false positives per training photo as hard negatives, and retrains once. At inference, it downsamples images by 1.25 at each pyramid level and scans with a 16-pixel stride, sharing the HOG blocks of overlapping windows at the same scale. It suppresses overlapping detections and scores the highest-confidence box with a positive SVM margin. Missed detections score zero.
 
 Use `--train-photos N` or `--test-photos N` to change the sample sizes. Use `--test-photos 0` to score the entire local test split. That run takes longer because the detector scans each full photo. The `--data-dir` and `--output-dir` flags work as they do for Track B.
 
 Use `--mining-workers N` to scan training photos in parallel during hard-negative mining. The default is one worker. Parallel mining preserves the order of the training examples returned to the SVM.
 
-The default output directory, `artifacts/track_a_baseline/`, contains the model, aggregate metrics, and `local_predictions.csv` with each local test photo's box and IoU. The CSV is for inspecting errors locally.
+The output directory contains the model, aggregate metrics, and `local_predictions.csv` with each local test photo's box and IoU. The CSV is for inspecting errors locally. The CLI defaults to 400 training photos and 400 local test photos and writes to `artifacts/track_a_baseline/` when run without flags.
 
-The reference run scored **0.0082 mean IoU** on the 400-photo local test sample, with **384 missed detections**. Four photos reached IoU ≥ 0.5 and one reached IoU ≥ 0.75.
+All three runs used the same 400 local test photos and the same detector settings. Each larger training sample included the photos from the preceding run.
 
-Increasing the training sample to 1,200 photos scored **0.0070 mean IoU** on the same 400 local test photos, with **383 missed detections**. Three photos reached IoU ≥ 0.5 and one reached IoU ≥ 0.75. The larger sample included the original 400 training photos and used the same detector settings.
+| Training photos | Mean IoU | IoU ≥ 0.5 | IoU ≥ 0.75 | Missed detections |
+| ---: | ---: | ---: | ---: | ---: |
+| 400 | 0.008249 | 4 | 1 | 384 |
+| 1,200 | 0.006978 | 3 | 1 | 383 |
+| 10,000 (reference) | 0.007044 | 3 | 0 | 383 |
+
+The 10,000-photo run mined 29,444 hard negatives and took about 9 minutes on an Apple M1 Pro with 16 GB of RAM using six mining workers.
 
 ```sh
 uv run --locked python -m hand_gesture_classification.train_track_a \
