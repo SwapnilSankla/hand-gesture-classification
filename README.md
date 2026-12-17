@@ -17,6 +17,13 @@ The default output directory, `artifacts/track_a_baseline/`, contains the model,
 
 The reference run scored **0.0082 mean IoU** on the 400-photo local test sample, with **384 missed detections**. Four photos reached IoU ≥ 0.5 and one reached IoU ≥ 0.75.
 
+Increasing the training sample to 1,200 photos scored **0.0070 mean IoU** on the same 400 local test photos, with **383 missed detections**. Three photos reached IoU ≥ 0.5 and one reached IoU ≥ 0.75. The larger sample included the original 400 training photos and used the same detector settings.
+
+```sh
+uv run --locked python -m hand_gesture_classification.train_track_a \
+  --train-photos 1200 --test-photos 400 --output-dir artifacts/track_a_1200
+```
+
 ## Track B baseline
 
 ### 1. Prepare the data
