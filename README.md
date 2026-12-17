@@ -13,6 +13,8 @@ The runner uses the same person-grouped split as Track B. It samples 400 trainin
 
 Use `--train-photos N` or `--test-photos N` to change the sample sizes. Use `--test-photos 0` to score the entire local test split. That run takes longer because the detector scans each full photo. The `--data-dir` and `--output-dir` flags work as they do for Track B.
 
+Use `--mining-workers N` to scan training photos in parallel during hard-negative mining. The default is one worker. Parallel mining preserves the order of the training examples returned to the SVM.
+
 The default output directory, `artifacts/track_a_baseline/`, contains the model, aggregate metrics, and `local_predictions.csv` with each local test photo's box and IoU. The CSV is for inspecting errors locally.
 
 The reference run scored **0.0082 mean IoU** on the 400-photo local test sample, with **384 missed detections**. Four photos reached IoU ≥ 0.5 and one reached IoU ≥ 0.75.

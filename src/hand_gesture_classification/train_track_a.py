@@ -10,6 +10,7 @@ from time import perf_counter
 
 import joblib
 import numpy as np
+from joblib import Parallel, delayed
 from numpy.typing import NDArray
 from PIL import Image
 from sklearn.svm import LinearSVC
@@ -63,20 +64,26 @@ def initial_features(
     return features, labels
 
 
+def mine_photo(photos: Path, row: HandAnnotation, model: LinearSVC) -> list[NDArray[np.float32]]:
+    with Image.open(image_path(photos, row)) as photo:
+        truth = annotated_box(row, photo.size)
+        false_positives = (
+            window for window in scan_windows(photo, model) if box_iou(window.box, truth) < 0.1
+        )
+        distinct = non_maximum_suppression(false_positives, limit=3)
+        return [window.features.copy() for window in distinct]
+
+
 def mine_hard_negatives(
-    photos: Path, rows: list[HandAnnotation], model: LinearSVC
+    photos: Path, rows: list[HandAnnotation], model: LinearSVC, workers: int = 1
 ) -> list[NDArray[np.float32]]:
     negatives: list[NDArray[np.float32]] = []
-    for index, row in enumerate(rows, start=1):
-        with Image.open(image_path(photos, row)) as photo:
-            truth = annotated_box(row, photo.size)
-            false_positives = (
-                window for window in scan_windows(photo, model) if box_iou(window.box, truth) < 0.1
-            )
-            distinct = non_maximum_suppression(false_positives, limit=3)
-            negatives.extend(window.features.copy() for window in distinct)
-        if index % 100 == 0:
-            print(f"  Scanned {index:,}/{len(rows):,} training photos.", flush=True)
+    with Parallel(n_jobs=workers, return_as="generator") as parallel:
+        photo_results = parallel(delayed(mine_photo)(photos, row, model) for row in rows)
+        for index, windows in enumerate(photo_results, start=1):
+            negatives.extend(windows)
+            if index % 100 == 0:
+                print(f"  Scanned {index:,}/{len(rows):,} training photos.", flush=True)
     return negatives
 
 
@@ -110,7 +117,10 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_a_baseline"))
     parser.add_argument("--train-photos", type=int, default=400)
     parser.add_argument("--test-photos", type=int, default=400, help="Use 0 for the entire local test split.")
+    parser.add_argument("--mining-workers", type=int, default=1, help="Parallel processes for mining hard negatives.")
     args = parser.parse_args()
+    if args.mining_workers < 1:
+        parser.error("Mining requires at least one worker.")
 
     seed = 42
     rng = Random(seed)
@@ -135,7 +145,7 @@ def main() -> None:
     model.fit(np.stack(features), labels)
 
     print("Mining false positives on the training photos.", flush=True)
-    hard_negatives = mine_hard_negatives(photos, train_sample, model)
+    hard_negatives = mine_hard_negatives(photos, train_sample, model, args.mining_workers)
     print(f"Retraining with {len(hard_negatives):,} mined negative windows.", flush=True)
     features.extend(hard_negatives)
     labels.extend([0] * len(hard_negatives))
