@@ -179,3 +179,10 @@ uv run --locked python -m hand_gesture_classification.train_track_b \
   --train-photos 0 --c 4 --features pixels-hog64 \
   --output-dir artifacts/track_b_full_c4_hog64
 ```
+
+| HOG input and cell grid | Local test macro-F1 | Local test accuracy | Correct predictions | `one` ↔ `two_up` errors | SVM prediction time per crop |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 28 × 28, 4 × 4 grid | 0.9349 | 93.56% | 15,760 | 147 | 10.96 ms |
+| 64 × 64, 8 × 8 grid | **0.9675** | **96.79%** | **16,303** | **99** | 21.67 ms |
+
+Both models used the same training and local test photos. The finer HOG grid classified 543 more photos correctly and improved per-class F1 for all 15 gestures. Prediction times were measured on the M1 Pro and exclude image preprocessing and feature extraction.
