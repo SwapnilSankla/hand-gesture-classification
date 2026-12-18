@@ -30,3 +30,9 @@ def hog_features(grayscale: Image.Image) -> NDArray[np.float32]:
         cells_per_block=(2, 2),
         block_norm="L2-Hys",
     )
+
+
+def pixel_hog_features(hand_crop: Image.Image) -> NDArray[np.float32]:
+    """Return the 784 pixel values followed by the 324 HOG values."""
+    grayscale = grayscale_crop(hand_crop)
+    return np.concatenate((grayscale_pixels(grayscale), hog_features(grayscale)))

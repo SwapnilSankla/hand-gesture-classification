@@ -137,3 +137,13 @@ uv run --locked python -m hand_gesture_classification.compare_track_b_features
 | Pixels + HOG | 1,108 | **0.8744** | **87.43%** | **295** |
 
 The confusion counts use one held-out prediction per image across the three folds. The runner saves the individual fold scores and confusion matrices to `artifacts/track_b_features/metrics.json`.
+
+### Full training split with pixels and HOG
+
+Train the combined 1,108-feature representation with the same RBF SVM settings as the full-data pixel-only `C=4` model.
+
+```sh
+uv run --locked python -m hand_gesture_classification.train_track_b \
+  --train-photos 0 --c 4 --features pixels-hog \
+  --output-dir artifacts/track_b_full_c4_pixels_hog
+```

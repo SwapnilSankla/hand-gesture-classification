@@ -3,6 +3,7 @@
 import argparse
 import json
 import random
+from collections.abc import Callable
 from math import isfinite
 from pathlib import Path
 from time import perf_counter
@@ -10,18 +11,23 @@ from time import perf_counter
 import joblib
 import numpy as np
 from numpy.typing import NDArray
+from PIL import Image
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
-from .classification import pixel_features
+from .classification import pixel_features, pixel_hog_features
 from .data import HandAnnotation, load_hand_crop, read_annotations, split_by_person
 
 
-def extract_features(photos: Path, annotations: list[HandAnnotation]) -> NDArray[np.float32]:
+def extract_features(
+    photos: Path,
+    annotations: list[HandAnnotation],
+    extract: Callable[[Image.Image], NDArray[np.float32]] = pixel_features,
+) -> NDArray[np.float32]:
     return np.stack([
-        pixel_features(load_hand_crop(photos / f"{row.image_id}.jpg", row))
+        extract(load_hand_crop(photos / f"{row.image_id}.jpg", row))
         for row in annotations
     ])
 
@@ -32,6 +38,7 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_b_baseline"))
     parser.add_argument("--train-photos", type=int, default=10_000, help="Use 0 for the entire training split.")
     parser.add_argument("--c", type=float, default=1.0, help="Regularization parameter for the RBF SVM.")
+    parser.add_argument("--features", choices=("pixels", "pixels-hog"), default="pixels")
     args = parser.parse_args()
     if not isfinite(args.c) or args.c <= 0:
         parser.error("C must be a positive, finite number.")
@@ -56,8 +63,9 @@ def main() -> None:
         raise ValueError("Every gesture must appear in the training sample and local test split.")
 
     photos = args.data_dir / "photos/train"
+    extract = pixel_hog_features if args.features == "pixels-hog" else pixel_features
     print(f"Extracting features for {len(train_sample):,} training photos.", flush=True)
-    x_train = extract_features(photos, train_sample)
+    x_train = extract_features(photos, train_sample, extract)
     model = make_pipeline(StandardScaler(), SVC(kernel="rbf", C=args.c, gamma="scale"))
     print(f"Fitting the Track B RBF SVM with C={args.c:g}.", flush=True)
     start = perf_counter()
@@ -66,7 +74,7 @@ def main() -> None:
 
     print(f"Preparing {len(test):,} local test photos.", flush=True)
     start = perf_counter()
-    x_test = extract_features(photos, test)
+    x_test = extract_features(photos, test, extract)
     test_feature_seconds = perf_counter() - start
     print("Scoring the local test split.", flush=True)
     start = perf_counter()
@@ -81,6 +89,8 @@ def main() -> None:
         "train_photos_used": len(train_sample),
         "svc_c": args.c,
         "svc_gamma": "scale",
+        "features": args.features,
+        "feature_count": x_train.shape[1],
         "local_test_people": len(test_users),
         "local_test_photos": len(test),
         "shared_people": len(shared_users),
