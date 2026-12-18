@@ -12,6 +12,7 @@ import joblib
 import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
+from sklearn.decomposition import PCA
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -44,9 +45,12 @@ def main() -> None:
     parser.add_argument("--train-photos", type=int, default=10_000, help="Use 0 for the entire training split.")
     parser.add_argument("--c", type=float, default=1.0, help="Regularization parameter for the RBF SVM.")
     parser.add_argument("--features", choices=feature_extractors, default="pixels")
+    parser.add_argument("--pca-components", type=int, default=0, help="Use 0 to keep all input features.")
     args = parser.parse_args()
     if not isfinite(args.c) or args.c <= 0:
         parser.error("C must be a positive, finite number.")
+    if args.pca_components < 0:
+        parser.error("The PCA component count must be nonnegative.")
 
     seed = 42
     test_size = 0.2
@@ -71,7 +75,12 @@ def main() -> None:
     extract = feature_extractors[args.features]
     print(f"Extracting features for {len(train_sample):,} training photos.", flush=True)
     x_train = extract_features(photos, train_sample, extract)
-    model = make_pipeline(StandardScaler(), SVC(kernel="rbf", C=args.c, gamma="scale"))
+    if args.pca_components > min(x_train.shape):
+        parser.error("The PCA component count must fit the training feature matrix.")
+    preprocessing = [StandardScaler()]
+    if args.pca_components:
+        preprocessing.append(PCA(n_components=args.pca_components, svd_solver="covariance_eigh"))
+    model = make_pipeline(*preprocessing, SVC(kernel="rbf", C=args.c, gamma="scale"))
     print(f"Fitting the Track B RBF SVM with C={args.c:g}.", flush=True)
     start = perf_counter()
     model.fit(x_train, y_train)
@@ -96,6 +105,8 @@ def main() -> None:
         "svc_gamma": "scale",
         "features": args.features,
         "feature_count": x_train.shape[1],
+        "pca_components": args.pca_components,
+        "svm_input_count": model.named_steps["svc"].n_features_in_,
         "local_test_people": len(test_users),
         "local_test_photos": len(test),
         "shared_people": len(shared_users),

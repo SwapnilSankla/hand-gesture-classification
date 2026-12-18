@@ -220,3 +220,28 @@ uv run --locked python -m hand_gesture_classification.compare_track_b_augmentati
 | Original crops plus rotations and shifts | 0.93462 | 93.46% | 101 |
 
 The augmented run added 1,666 views per fold. It reduced the targeted errors by four, while overall scores were effectively tied. The original-crop model remains the full-data reference at 96.79% local test accuracy. Detailed fold scores are in `artifacts/track_b_hog64_augmentation/metrics.json`.
+
+### PCA feature reduction
+
+Compare 512, 1,024, and 2,048 PCA components with the original 2,548 pixel and HOG features. Fit the scaler and PCA only on each fold's training crops. Use the same 10,000 photos, person-grouped folds, and RBF SVM settings for each configuration.
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_b_pca
+```
+
+The comparison saves fold accuracy, macro-F1, and explained variance to `artifacts/track_b_hog64_pca/metrics.json`.
+
+| SVM inputs | Mean macro-F1 | Mean accuracy | Mean variance retained |
+| ---: | ---: | ---: | ---: |
+| 2,548 (original) | 0.93495 | 93.49% | 100% |
+| 512 | **0.93573** | **93.57%** | 95.18% |
+| 1,024 | 0.93505 | 93.50% | 99.05% |
+| 2,048 | 0.93505 | 93.50% | 99.95% |
+
+The 512-component model scored highest across the three folds. Run the full-data comparison with:
+
+```sh
+uv run --locked python -m hand_gesture_classification.train_track_b \
+  --train-photos 0 --c 4 --features pixels-hog64 --pca-components 512 \
+  --output-dir artifacts/track_b_full_c4_hog64_pca512
+```
