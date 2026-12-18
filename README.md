@@ -78,3 +78,10 @@ Train on all 65,656 training photos and score on the same 16,844 local test phot
 uv run --locked python -m hand_gesture_classification.train_track_b \
   --train-photos 0 --output-dir artifacts/track_b_full
 ```
+
+| Training photos | Local test macro-F1 | Local test accuracy | SVM fit time | Prediction time per crop |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 0.7119 | 71.46% | 13 s | 2.27 ms |
+| 65,656 | 0.8142 | 81.60% | 11 min 56 s | 11.47 ms |
+
+Prediction times exclude image loading and feature extraction. Both runs were measured on an Apple M1 Pro with 16 GB of RAM.
