@@ -77,6 +77,21 @@ uv run --locked python -m hand_gesture_classification.train_track_a \
 
 The run added 27,534 scanner-aligned positives from 9,342 of the 10,000 training photos. Both models used the same SVM settings and mining procedure. Each model mined its own false positives.
 
+### Color segmentation and contours
+
+Threshold YCbCr chroma channels, clean the mask with morphological opening and closing, and extract a bounding box and shape measurements from each connected region. Fit a random-forest regressor on contour geometry from the same 10,000 training photos to rank regions by their expected overlap with the hand box.
+
+```sh
+uv run --locked python -m hand_gesture_classification.train_track_a_contours
+```
+
+| Detector on the same 400 local test photos | Mean IoU | Share at IoU ≥ 0.5 | Missed detections |
+| --- | ---: | ---: | ---: |
+| HOG + balanced SVM with scanner-aligned positives | **0.1320** | **12.50% (50/400)** | **0** |
+| Color segmentation + contour ranker | 0.0840 | 6.75% (27/400) | 52 |
+
+Choosing the best contour box using the ground truth would reach IoU ≥ 0.5 on 34 of 400 photos. This diagnostic measures the limit of the candidate boxes produced by this mask, independently of how the model ranks them.
+
 ## Track B baseline
 
 ### 1. Prepare the data
