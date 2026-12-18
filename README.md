@@ -114,3 +114,10 @@ The cross-validation comparison selected `C=4`. To fit that setting on all 65,65
 uv run --locked python -m hand_gesture_classification.train_track_b \
   --train-photos 0 --c 4 --output-dir artifacts/track_b_full_c4
 ```
+
+| RBF setting | Local test macro-F1 | Local test accuracy | Correct predictions |
+| --- | ---: | ---: | ---: |
+| `C=1`, `gamma="scale"` | 0.8142 | 81.60% | 13,745 |
+| `C=4`, `gamma="scale"` | **0.8463** | **84.75%** | **14,276** |
+
+Both models used the same 65,656 training photos and 16,844 local test photos. The `C=4` model classified 531 additional photos correctly and improved F1 for all 15 gestures.
