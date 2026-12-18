@@ -147,3 +147,10 @@ uv run --locked python -m hand_gesture_classification.train_track_b \
   --train-photos 0 --c 4 --features pixels-hog \
   --output-dir artifacts/track_b_full_c4_pixels_hog
 ```
+
+| Representation | Local test macro-F1 | Local test accuracy | Correct predictions | Confusions among `one`, `peace`, and `two_up` |
+| --- | ---: | ---: | ---: | ---: |
+| Pixels | 0.8463 | 84.75% | 14,276 | 517 |
+| Pixels + HOG | **0.9349** | **93.56%** | **15,760** | **283** |
+
+Each model used the same 65,656 training photos and 16,844 local test photos. Scoring a crop with the saved combined model requires the same pixel and HOG feature extraction used for training.
