@@ -104,6 +104,14 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a
 
 The command loads `artifacts/track_a_10000_aligned/model.joblib` for the local test evaluation. It writes the fitted reranker and paired predictions to `artifacts/track_a_reranked/`.
 
+| Selection on the same 400 local test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Highest SVM margin | 0.1320 | 12.50% (50/400) |
+| Highest predicted IoU from the reranker | **0.2598** | **25.00% (100/400)** |
+| Highest annotated IoU in the shortlist | 0.4735 | 49.25% (197/400) |
+
+The reranker fit on 199,950 candidates from the fold-held-out photos. It moved 56 local test photos above the 0.5 IoU threshold and six below it. The last row measures how much overlap the shortlist can offer when the annotation is available.
+
 ## Track B baseline
 
 ### 1. Prepare the data
