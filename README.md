@@ -85,3 +85,23 @@ uv run --locked python -m hand_gesture_classification.train_track_b \
 | 65,656 | 0.8142 | 81.60% | 11 min 56 s | 11.47 ms |
 
 Prediction times exclude image loading and feature extraction. Both runs were measured on an Apple M1 Pro with 16 GB of RAM.
+
+### Classifier comparison
+
+Compare linear SVM, RBF SVM, random forest, and k-NN on the same baseline sample of 10,000 photos. The comparison uses three stratified, person-grouped folds inside the training split. SVM and k-NN fit their pixel scaler separately within each fold. The local test split is reserved for the final comparison.
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_b
+```
+
+The runner saves fold-average macro-F1, accuracy, fit time, and the tested settings to `artifacts/track_b_comparison/metrics.json`. Use `--jobs 1` to run folds serially.
+
+| Classifier | Settings | Mean macro-F1 | Mean accuracy | Mean fit time per fold |
+| --- | --- | ---: | ---: | ---: |
+| RBF SVM | `C=4`, `gamma="scale"` | **0.7310** | **73.21%** | 12.03 s |
+| RBF SVM (baseline settings) | `C=1`, `gamma="scale"` | 0.6813 | 68.36% | 13.33 s |
+| Random forest | 120 trees, unlimited depth, minimum leaf size 1 | 0.6203 | 62.52% | 7.63 s |
+| k-NN | 7 neighbors, distance weighting | 0.5533 | 56.02% | 0.04 s |
+| Linear SVM | `C=0.01` | 0.5221 | 53.05% | 23.69 s |
+
+The table shows the highest-macro-F1 configuration for each family and the original RBF settings for comparison. Fit times come from the concurrent run and exclude prediction and image preprocessing.
