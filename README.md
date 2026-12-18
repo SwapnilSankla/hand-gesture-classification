@@ -56,6 +56,17 @@ The run reports the IoU of returned detections and the IoU of the top-ranked win
 
 Class weighting increased the number of photos with a returned box from 17 to 295. The unweighted model ranked slightly better windows first before applying the cutoff. The runs mined 29,444 and 29,999 hard negatives, respectively.
 
+### Scanner-aligned positive windows
+
+Use the same photos and balanced SVM settings. Keep the original hand crops and add up to three windows per training photo from the scanner's 64 × 64 window positions and pyramid levels. Require IoU ≥ 0.5 with the annotated hand and choose the windows with the highest overlap. These extra positives use the same HOG blocks as the scanner.
+
+```sh
+uv run --locked python -m hand_gesture_classification.train_track_a \
+  --train-photos 10000 --test-photos 400 --mining-workers 6 \
+  --class-weight balanced --aligned-positives \
+  --output-dir artifacts/track_a_10000_aligned
+```
+
 ## Track B baseline
 
 ### 1. Prepare the data

@@ -18,6 +18,7 @@ from sklearn.svm import LinearSVC
 from .data import HandAnnotation, normalized_box_to_pixels, read_annotations, split_by_person
 from .detection import (
     Box,
+    aligned_hand_features,
     box_iou,
     crop_detection_window,
     hog_blocks,
@@ -72,6 +73,11 @@ def mine_photo(photos: Path, row: HandAnnotation, model: LinearSVC) -> list[NDAr
         )
         distinct = non_maximum_suppression(false_positives, limit=3)
         return [window.features.copy() for window in distinct]
+
+
+def aligned_features_for_photo(photos: Path, row: HandAnnotation) -> list[NDArray[np.float32]]:
+    with Image.open(image_path(photos, row)) as photo:
+        return aligned_hand_features(photo, annotated_box(row, photo.size))
 
 
 def mine_hard_negatives(
@@ -131,8 +137,9 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_a_baseline"))
     parser.add_argument("--train-photos", type=int, default=400)
     parser.add_argument("--test-photos", type=int, default=400, help="Use 0 for the entire local test split.")
-    parser.add_argument("--mining-workers", type=int, default=1, help="Parallel processes for mining hard negatives.")
+    parser.add_argument("--mining-workers", type=int, default=1, help="Parallel processes for scanning training photos.")
     parser.add_argument("--class-weight", choices=("balanced",), help="Give hand and background equal total weight.")
+    parser.add_argument("--aligned-positives", action="store_true", help="Add positive windows from the scanner's grid.")
     args = parser.parse_args()
     if args.mining_workers < 1:
         parser.error("Mining requires at least one worker.")
@@ -156,6 +163,20 @@ def main() -> None:
     initial_negatives = labels.count(0)
     if not initial_negatives:
         raise ValueError("No background windows fit the sampled training photos.")
+    aligned_count = 0
+    aligned_photos = 0
+    if args.aligned_positives:
+        print("Extracting scanner-aligned positives.", flush=True)
+        with Parallel(n_jobs=args.mining_workers, return_as="generator") as parallel:
+            photo_results = parallel(delayed(aligned_features_for_photo)(photos, row) for row in train_sample)
+            for index, windows in enumerate(photo_results, start=1):
+                features.extend(windows)
+                labels.extend([1] * len(windows))
+                aligned_count += len(windows)
+                aligned_photos += bool(windows)
+                if index % 1000 == 0:
+                    print(f"  Processed {index:,}/{len(train_sample):,} training photos.", flush=True)
+        print(f"Added {aligned_count:,} positives from {aligned_photos:,} photos.", flush=True)
     model = LinearSVC(C=0.01, random_state=seed, class_weight=args.class_weight)
     model.fit(np.stack(features), labels)
 
@@ -174,6 +195,8 @@ def main() -> None:
         "train_photos": len(train_sample),
         "train_people": len(train_people),
         "initial_negative_windows": initial_negatives,
+        "aligned_positive_windows": aligned_count,
+        "photos_with_aligned_positives": aligned_photos,
         "hard_negative_windows": len(hard_negatives),
         "local_test_photos": len(test_sample),
         "local_test_photos_available": len(test),

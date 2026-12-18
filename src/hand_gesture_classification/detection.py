@@ -2,7 +2,8 @@
 
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from math import ceil
+from heapq import nlargest
+from math import ceil, floor
 from random import Random
 
 import numpy as np
@@ -18,6 +19,7 @@ type PixelBox = tuple[int, int, int, int]
 WINDOW_SIZE = 64
 CELL_SIZE = 8
 BLOCK_SIZE = 2
+BLOCKS_PER_WINDOW = WINDOW_SIZE // CELL_SIZE - BLOCK_SIZE + 1
 STRIDE = 16
 PYRAMID_SCALE = 1.25
 
@@ -101,21 +103,66 @@ def hog_blocks(grayscale: Image.Image) -> NDArray[np.float32]:
     )
 
 
+def image_pyramid(photo: Image.Image) -> Iterator[Image.Image]:
+    level = photo.convert("L")
+    while min(level.size) >= WINDOW_SIZE:
+        yield level
+        next_size = (int(level.width / PYRAMID_SCALE), int(level.height / PYRAMID_SCALE))
+        level = level.resize(next_size, Image.Resampling.BILINEAR)
+
+
+def window_box(x: int, y: int, scale_x: float, scale_y: float) -> Box:
+    """Map a 64 × 64 window from a pyramid level back to the original image."""
+    return (x * scale_x, y * scale_y, (x + WINDOW_SIZE) * scale_x, (y + WINDOW_SIZE) * scale_y)
+
+
+def nearby_grid_positions(center: float, level_size: int) -> range:
+    """Return up to four valid stride-aligned window origins around a center."""
+    nearest = floor((center - WINDOW_SIZE / 2) / STRIDE)
+    first = max(0, nearest - 1)
+    last = min((level_size - WINDOW_SIZE) // STRIDE, nearest + 2)
+    return range(first * STRIDE, (last + 1) * STRIDE, STRIDE)
+
+
+def aligned_hand_features(photo: Image.Image, truth: Box) -> list[NDArray[np.float32]]:
+    """Get HOG from up to three actual scanner windows overlapping the hand."""
+    left, top, right, bottom = truth
+    levels = list(image_pyramid(photo))
+    candidates: list[tuple[float, int, int, int]] = []
+    for index, level in enumerate(levels):
+        scale_x, scale_y = photo.width / level.width, photo.height / level.height
+        xs = nearby_grid_positions((left + right) / (2 * scale_x), level.width)
+        ys = nearby_grid_positions((top + bottom) / (2 * scale_y), level.height)
+        for y in ys:
+            for x in xs:
+                iou = box_iou(window_box(x, y, scale_x, scale_y), truth)
+                if iou >= 0.5:
+                    candidates.append((iou, index, x, y))
+
+    vectors = []
+    blocks_by_level: dict[int, NDArray[np.float32]] = {}
+    for _, index, x, y in nlargest(3, candidates, key=lambda item: item[0]):
+        if index not in blocks_by_level:
+            blocks_by_level[index] = hog_blocks(levels[index])
+        row, column = y // CELL_SIZE, x // CELL_SIZE
+        blocks = blocks_by_level[index][row:row + BLOCKS_PER_WINDOW, column:column + BLOCKS_PER_WINDOW]
+        vectors.append(blocks.flatten())
+    return vectors
+
+
 def scan_windows(
     photo: Image.Image, model: LinearSVC, *, best_per_scale: bool = False
 ) -> Iterator[ScoredWindow]:
     """Yield positive-margin windows, or the best window per scale at any margin."""
-    level = photo.convert("L")
     width, height = photo.size
-    blocks_per_window = WINDOW_SIZE // CELL_SIZE - BLOCK_SIZE + 1
     step = STRIDE // CELL_SIZE
     weights = model.coef_[0].astype(np.float32)
     intercept = np.float32(model.intercept_[0])
 
-    while min(level.size) >= WINDOW_SIZE:
+    for level in image_pyramid(photo):
         # Compute the HOG map once per scale so overlapping windows share blocks.
         blocks = hog_blocks(level)
-        views = sliding_window_view(blocks, (blocks_per_window, blocks_per_window), axis=(0, 1))
+        views = sliding_window_view(blocks, (BLOCKS_PER_WINDOW, BLOCKS_PER_WINDOW), axis=(0, 1))
         windows = np.moveaxis(views[::step, ::step], (-2, -1), (2, 3))
         features = windows.reshape(*windows.shape[:2], weights.size)
         scores = np.einsum("ijk,k->ij", features, weights) + intercept
@@ -127,11 +174,7 @@ def scan_windows(
             locations = np.argwhere(scores > 0)
         for row, column in locations:
             x, y = int(column) * STRIDE, int(row) * STRIDE
-            box = (x * scale_x, y * scale_y, (x + WINDOW_SIZE) * scale_x, (y + WINDOW_SIZE) * scale_y)
-            yield ScoredWindow(box, float(scores[row, column]), features[row, column])
-
-        next_size = (int(level.width / PYRAMID_SCALE), int(level.height / PYRAMID_SCALE))
-        level = level.resize(next_size, Image.Resampling.BILINEAR)
+            yield ScoredWindow(window_box(x, y, scale_x, scale_y), float(scores[row, column]), features[row, column])
 
 
 def non_maximum_suppression(
