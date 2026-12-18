@@ -6,6 +6,7 @@ from pathlib import Path
 from random import Random
 
 from joblib import parallel_config
+import numpy as np
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import GridSearchCV, StratifiedGroupKFold
 from sklearn.neighbors import KNeighborsClassifier
@@ -13,8 +14,26 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC, LinearSVC
 
-from .data import read_annotations, split_by_person
+from .data import HandAnnotation, read_annotations, split_by_person
 from .train_track_b import extract_features
+
+
+def comparison_sample(
+    csv_path: Path, seed: int
+) -> tuple[list[HandAnnotation], list[tuple[np.ndarray, np.ndarray]]]:
+    rows = list(read_annotations(csv_path))
+    train, _ = split_by_person(rows, test_size=0.2, seed=seed)
+    sample = Random(seed).sample(train, 10_000)
+    labels = [row.sign for row in sample]
+    people = [row.user_id for row in sample]
+    splitter = StratifiedGroupKFold(n_splits=3, shuffle=True, random_state=seed)
+    folds = list(splitter.split(sample, labels, groups=people))
+    for fit, score in folds:
+        if {people[index] for index in fit} & {people[index] for index in score}:
+            raise ValueError("A person appears on both sides of a cross-validation fold.")
+        if {labels[index] for index in fit} != set(labels) or {labels[index] for index in score} != set(labels):
+            raise ValueError("A cross-validation fold is missing a gesture class.")
+    return sample, folds
 
 
 def main() -> None:
@@ -27,19 +46,8 @@ def main() -> None:
         parser.error("The number of jobs must be positive.")
 
     seed = 42
-    rows = list(read_annotations(args.data_dir / "train.csv"))
-    train, _ = split_by_person(rows, test_size=0.2, seed=seed)
-    sample = Random(seed).sample(train, 10_000)
+    sample, folds = comparison_sample(args.data_dir / "train.csv", seed)
     labels = [row.sign for row in sample]
-    people = [row.user_id for row in sample]
-    splitter = StratifiedGroupKFold(n_splits=3, shuffle=True, random_state=seed)
-    folds = list(splitter.split(sample, labels, groups=people))
-    for fit, score in folds:
-        if {people[index] for index in fit} & {people[index] for index in score}:
-            raise ValueError("A person appears on both sides of a cross-validation fold.")
-        if {labels[index] for index in fit} != set(labels) or {labels[index] for index in score} != set(labels):
-            raise ValueError("A cross-validation fold is missing a gesture class.")
-
     print(f"Extracting features for {len(sample):,} training photos.", flush=True)
     features = extract_features(args.data_dir / "photos/train", sample)
     classifiers = [

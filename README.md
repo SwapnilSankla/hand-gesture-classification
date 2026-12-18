@@ -121,3 +121,19 @@ uv run --locked python -m hand_gesture_classification.train_track_b \
 | `C=4`, `gamma="scale"` | **0.8463** | **84.75%** | **14,276** |
 
 Both models used the same 65,656 training photos and 16,844 local test photos. The `C=4` model classified 531 additional photos correctly and improved F1 for all 15 gestures.
+
+### Feature comparison at 28 × 28
+
+The feature comparison uses the same 10,000 crops and person-grouped folds as the classifier comparison. All three runs use `StandardScaler` and RBF SVM with `C=4` and `gamma="scale"`. HOG uses 7 × 7 pixel cells, 2 × 2 cell blocks, and nine orientation bins.
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_b_features
+```
+
+| Representation | Features | Mean macro-F1 | Mean accuracy | Confusions among `one`, `peace`, and `two_up` |
+| --- | ---: | ---: | ---: | ---: |
+| Pixels | 784 | 0.7310 | 73.21% | 467 |
+| HOG | 324 | 0.8618 | 86.16% | 304 |
+| Pixels + HOG | 1,108 | **0.8744** | **87.43%** | **295** |
+
+The confusion counts use one held-out prediction per image across the three folds. The runner saves the individual fold scores and confusion matrices to `artifacts/track_b_features/metrics.json`.
