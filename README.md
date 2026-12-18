@@ -245,3 +245,10 @@ uv run --locked python -m hand_gesture_classification.train_track_b \
   --train-photos 0 --c 4 --features pixels-hog64 --pca-components 512 \
   --output-dir artifacts/track_b_full_c4_hog64_pca512
 ```
+
+| SVM inputs | Local test macro-F1 | Local test accuracy | Correct predictions | Prediction time per crop | Model file |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2,548 (original) | 0.9675 | 96.79% | 16,303 | 21.67 ms | 496 MiB |
+| 512 (PCA) | 0.9676 | 96.80% | 16,305 | 4.80 ms | 104 MiB |
+
+Both models used the same 65,656 training photos and 16,844 local test photos. The 512-component model retains 94.56% of the full training split's standardized feature variance. Prediction time includes the scaler and PCA where applicable, with image preprocessing and feature extraction measured separately.
