@@ -69,3 +69,12 @@ By default, the command writes these files under `artifacts/track_b_baseline/`:
 - `metrics.json` contains the split counts, per-class scores, confusion matrix, and timings.
 
 Running again with the same output directory replaces those files.
+
+### Full training split experiment
+
+Train on all 65,656 training photos and score on the same 16,844 local test photos as the baseline. This run uses the same features and classifier settings and writes to a separate directory.
+
+```sh
+uv run --locked python -m hand_gesture_classification.train_track_b \
+  --train-photos 0 --output-dir artifacts/track_b_full
+```

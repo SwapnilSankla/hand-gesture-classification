@@ -29,6 +29,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_b_baseline"))
+    parser.add_argument("--train-photos", type=int, default=10_000, help="Use 0 for the entire training split.")
     args = parser.parse_args()
 
     seed = 42
@@ -42,7 +43,9 @@ def main() -> None:
         raise ValueError("The training and local test splits contain the same people.")
 
     labels = sorted({row.sign for row in annotations})
-    train_sample = random.Random(seed).sample(train, 10_000)
+    if not 0 <= args.train_photos <= len(train):
+        parser.error(f"Training count must be between 0 and {len(train):,}.")
+    train_sample = random.Random(seed).sample(train, args.train_photos) if args.train_photos else train
     y_train = [row.sign for row in train_sample]
     y_test = [row.sign for row in test]
     if set(y_train) != set(labels) or set(y_test) != set(labels):
