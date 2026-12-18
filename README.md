@@ -205,3 +205,18 @@ The runner saves results for all 12 configurations to `artifacts/track_b_hog64_t
 | 16 | 0.934945 | 0.932657 | 0.922055 |
 
 Each entry is the mean macro-F1 across the three folds. `C=4`, `gamma="scale"` scored highest, and `C=16` with the same gamma gave the same mean accuracy of 93.49%. The selected settings match the existing model trained on all 65,656 photos, whose local test accuracy is 96.79% and macro-F1 is 0.9675.
+
+### Crop rotation and translation experiment
+
+Add one extra view for a seeded quarter of each fold's training crops. Apply a random rotation up to 10° and a shift of up to 3 pixels per axis on the prepared 64 × 64 image. Use the same 28 × 28 pixels, 64 × 64 HOG, `C=4`, `gamma="scale"`, and unmodified scoring crops in both runs.
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_b_augmentation
+```
+
+| Training crops | Mean macro-F1 | Mean accuracy | `one` ↔ `two_up` errors |
+| --- | ---: | ---: | ---: |
+| Original crops | **0.93495** | **93.49%** | 105 |
+| Original crops plus rotations and shifts | 0.93462 | 93.46% | 101 |
+
+The augmented run added 1,666 views per fold. It reduced the targeted errors by four, while overall scores were effectively tied. The original-crop model remains the full-data reference at 96.79% local test accuracy. Detailed fold scores are in `artifacts/track_b_hog64_augmentation/metrics.json`.

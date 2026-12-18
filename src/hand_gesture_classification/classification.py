@@ -38,8 +38,12 @@ def pixel_hog_features(hand_crop: Image.Image) -> NDArray[np.float32]:
     return np.concatenate((grayscale_pixels(grayscale), hog_features(grayscale)))
 
 
-def pixel_hog64_features(hand_crop: Image.Image) -> NDArray[np.float32]:
+def pixel_hog64_features(
+    hand_crop: Image.Image, *, angle: float = 0.0, shift: tuple[int, int] = (0, 0)
+) -> NDArray[np.float32]:
     """Combine 28 × 28 pixels with HOG from an 8 × 8 grid on a 64 × 64 crop."""
     grayscale_64 = grayscale_crop(hand_crop, size=64)
+    if angle or shift != (0, 0):
+        grayscale_64 = grayscale_64.rotate(angle, Image.Resampling.BILINEAR, translate=shift, fillcolor=0)
     grayscale_28 = grayscale_64.resize((28, 28), Image.Resampling.BILINEAR)
     return np.concatenate((grayscale_pixels(grayscale_28), hog_features(grayscale_64, cell_size=8)))
