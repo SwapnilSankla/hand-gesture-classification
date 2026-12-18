@@ -34,6 +34,18 @@ uv run --locked python -m hand_gesture_classification.train_track_a \
   --train-photos 1200 --test-photos 400 --output-dir artifacts/track_a_1200
 ```
 
+### Class weighting experiment
+
+Use the same 10,000 training photos, 400 local test photos, and `C=0.01` as the Track A reference. Set `class_weight="balanced"` for the initial fit and the fit after hard-negative mining. The first model also determines which false positives are available to mine.
+
+```sh
+uv run --locked python -m hand_gesture_classification.train_track_a \
+  --train-photos 10000 --test-photos 400 --mining-workers 6 \
+  --class-weight balanced --output-dir artifacts/track_a_10000_balanced
+```
+
+The run reports the IoU of returned detections and the IoU of the top-ranked window at any SVM score. A missed detection contributes zero to the returned-box mean. The top-ranked metric measures how well the model orders its candidate windows before the cutoff.
+
 ## Track B baseline
 
 ### 1. Prepare the data

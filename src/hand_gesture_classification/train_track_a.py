@@ -20,7 +20,6 @@ from .detection import (
     Box,
     box_iou,
     crop_detection_window,
-    detect_hands,
     hog_blocks,
     non_maximum_suppression,
     sample_training_windows,
@@ -34,6 +33,7 @@ class LocalPrediction:
     box_xywh: Box
     iou: float
     detected: bool
+    top_ranked_iou: float
 
 
 def image_path(photos: Path, row: HandAnnotation) -> Path:
@@ -95,20 +95,34 @@ def score_photos(
     for index, row in enumerate(rows, start=1):
         with Image.open(image_path(photos, row)) as photo:
             start = perf_counter()
-            detections = detect_hands(photo, model)
+            # Suppressing overlapping boxes always leaves the highest-scoring box intact.
+            highest = max(scan_windows(photo, model, best_per_scale=True), key=lambda item: item.score, default=None)
             detection_seconds += perf_counter() - start
-            if detections:
-                left, top, right, bottom = detections[0].box
+            top_iou = box_iou(highest.box, annotated_box(row, photo.size)) if highest is not None else 0.0
+            if highest is not None and highest.score > 0:
+                left, top, right, bottom = highest.box
                 width, height = photo.size
-                iou = box_iou(detections[0].box, annotated_box(row, photo.size))
                 box = (left / width, top / height, (right - left) / width, (bottom - top) / height)
-                result = LocalPrediction(row.image_id, box, iou, True)
+                result = LocalPrediction(row.image_id, box, top_iou, True, top_iou)
             else:
-                result = LocalPrediction(row.image_id, (0.0, 0.0, 0.0, 0.0), 0.0, False)
+                result = LocalPrediction(row.image_id, (0.0, 0.0, 0.0, 0.0), 0.0, False, top_iou)
             results.append(result)
         if index % 100 == 0:
             print(f"  Scored {index:,}/{len(rows):,} local test photos.", flush=True)
     return results, detection_seconds
+
+
+def summarize_predictions(results: list[LocalPrediction]) -> dict[str, float | int]:
+    ious = np.asarray([row.iou for row in results])
+    top_ious = np.asarray([row.top_ranked_iou for row in results])
+    return {
+        "mean_iou": float(ious.mean()),
+        "fraction_iou_at_least_0_5": float((ious >= 0.5).mean()),
+        "fraction_iou_at_least_0_75": float((ious >= 0.75).mean()),
+        "missed_detections": sum(not row.detected for row in results),
+        "top_ranked_mean_iou": float(top_ious.mean()),
+        "top_ranked_fraction_iou_at_least_0_5": float((top_ious >= 0.5).mean()),
+    }
 
 
 def main() -> None:
@@ -118,6 +132,7 @@ def main() -> None:
     parser.add_argument("--train-photos", type=int, default=400)
     parser.add_argument("--test-photos", type=int, default=400, help="Use 0 for the entire local test split.")
     parser.add_argument("--mining-workers", type=int, default=1, help="Parallel processes for mining hard negatives.")
+    parser.add_argument("--class-weight", choices=("balanced",), help="Give hand and background equal total weight.")
     args = parser.parse_args()
     if args.mining_workers < 1:
         parser.error("Mining requires at least one worker.")
@@ -141,7 +156,7 @@ def main() -> None:
     initial_negatives = labels.count(0)
     if not initial_negatives:
         raise ValueError("No background windows fit the sampled training photos.")
-    model = LinearSVC(C=0.01, random_state=seed)
+    model = LinearSVC(C=0.01, random_state=seed, class_weight=args.class_weight)
     model.fit(np.stack(features), labels)
 
     print("Mining false positives on the training photos.", flush=True)
@@ -153,9 +168,9 @@ def main() -> None:
 
     print(f"Scoring {len(test_sample):,} of {len(test):,} local test photos.", flush=True)
     results, detection_seconds = score_photos(photos, test_sample, model)
-    ious = np.asarray([prediction.iou for prediction in results])
     metrics = {
         "seed": seed,
+        "class_weight": args.class_weight,
         "train_photos": len(train_sample),
         "train_people": len(train_people),
         "initial_negative_windows": initial_negatives,
@@ -164,10 +179,7 @@ def main() -> None:
         "local_test_photos_available": len(test),
         "local_test_people": len(test_people),
         "shared_people": 0,
-        "mean_iou": float(ious.mean()),
-        "fraction_iou_at_least_0_5": float((ious >= 0.5).mean()),
-        "fraction_iou_at_least_0_75": float((ious >= 0.75).mean()),
-        "missed_detections": sum(not prediction.detected for prediction in results),
+        **summarize_predictions(results),
         "detection_ms_per_image": 1000 * detection_seconds / len(results),
     }
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -175,8 +187,8 @@ def main() -> None:
     (args.output_dir / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     with (args.output_dir / "local_predictions.csv").open("w", encoding="utf-8", newline="") as output:
         writer = csv.writer(output)
-        writer.writerow(["image_id", "x", "y", "w", "h", "iou", "detected"])
-        writer.writerows((row.image_id, *row.box_xywh, row.iou, row.detected) for row in results)
+        writer.writerow(["image_id", "x", "y", "w", "h", "iou", "detected", "top_ranked_iou"])
+        writer.writerows((row.image_id, *row.box_xywh, row.iou, row.detected, row.top_ranked_iou) for row in results)
     print(f"Mean IoU: {metrics['mean_iou']:.4f}")
     print(f"Model and local test results saved to {args.output_dir}")
 

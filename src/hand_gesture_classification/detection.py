@@ -101,8 +101,10 @@ def hog_blocks(grayscale: Image.Image) -> NDArray[np.float32]:
     )
 
 
-def scan_windows(photo: Image.Image, model: LinearSVC) -> Iterator[ScoredWindow]:
-    """Yield positive-margin windows in the original photo's pixel coordinates."""
+def scan_windows(
+    photo: Image.Image, model: LinearSVC, *, best_per_scale: bool = False
+) -> Iterator[ScoredWindow]:
+    """Yield positive-margin windows, or the best window per scale at any margin."""
     level = photo.convert("L")
     width, height = photo.size
     blocks_per_window = WINDOW_SIZE // CELL_SIZE - BLOCK_SIZE + 1
@@ -119,7 +121,11 @@ def scan_windows(photo: Image.Image, model: LinearSVC) -> Iterator[ScoredWindow]
         scores = np.einsum("ijk,k->ij", features, weights) + intercept
 
         scale_x, scale_y = width / level.width, height / level.height
-        for row, column in np.argwhere(scores > 0):
+        if best_per_scale:
+            locations = [np.unravel_index(scores.argmax(), scores.shape)]
+        else:
+            locations = np.argwhere(scores > 0)
+        for row, column in locations:
             x, y = int(column) * STRIDE, int(row) * STRIDE
             box = (x * scale_x, y * scale_y, (x + WINDOW_SIZE) * scale_x, (y + WINDOW_SIZE) * scale_y)
             yield ScoredWindow(box, float(scores[row, column]), features[row, column])
