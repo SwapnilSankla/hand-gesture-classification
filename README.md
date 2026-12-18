@@ -186,3 +186,22 @@ uv run --locked python -m hand_gesture_classification.train_track_b \
 | 64 × 64, 8 × 8 grid | **0.9675** | **96.79%** | **16,303** | **99** | 21.67 ms |
 
 Both models used the same training and local test photos. The finer HOG grid classified 543 more photos correctly and improved per-class F1 for all 15 gestures. Prediction times were measured on the M1 Pro and exclude image preprocessing and feature extraction.
+
+### RBF SVM tuning with higher-resolution HOG
+
+Compare `C` values of 2, 4, 8, and 16 with `gamma` values of `"scale"`, `0.0002`, and `0.0008`. The search uses the same 10,000 photos and person-grouped folds as the feature comparison and ranks settings by mean macro-F1.
+
+```sh
+uv run --locked python -m hand_gesture_classification.tune_track_b_hog64
+```
+
+The runner saves results for all 12 configurations to `artifacts/track_b_hog64_tuning/metrics.json`.
+
+| `C` | `gamma="scale"` | `gamma=0.0002` | `gamma=0.0008` |
+| ---: | ---: | ---: | ---: |
+| 2 | 0.932718 | 0.925344 | 0.921740 |
+| 4 | **0.934951** | 0.932572 | 0.922055 |
+| 8 | 0.934743 | 0.933068 | 0.922055 |
+| 16 | 0.934945 | 0.932657 | 0.922055 |
+
+Each entry is the mean macro-F1 across the three folds. `C=4`, `gamma="scale"` scored highest, and `C=16` with the same gamma gave the same mean accuracy of 93.49%. The selected settings match the existing model trained on all 65,656 photos, whose local test accuracy is 96.79% and macro-F1 is 0.9675.
