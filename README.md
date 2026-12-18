@@ -46,6 +46,16 @@ uv run --locked python -m hand_gesture_classification.train_track_a \
 
 The run reports the IoU of returned detections and the IoU of the top-ranked window at any SVM score. A missed detection contributes zero to the returned-box mean. The top-ranked metric measures how well the model orders its candidate windows before the cutoff.
 
+| Metric on the same 400 local test photos | Unweighted | Balanced |
+| --- | ---: | ---: |
+| Returned-box mean IoU | 0.0070 | **0.0632** |
+| Returned box at IoU ≥ 0.5 | 3 | **20** |
+| Missed detections | 383 | **105** |
+| Top-ranked mean IoU before cutoff | **0.0932** | 0.0858 |
+| Top-ranked box at IoU ≥ 0.5 before cutoff | **32** | 27 |
+
+Class weighting increased the number of photos with a returned box from 17 to 295. The unweighted model ranked slightly better windows first before applying the cutoff. The runs mined 29,444 and 29,999 hard negatives, respectively.
+
 ## Track B baseline
 
 ### 1. Prepare the data
