@@ -169,3 +169,13 @@ uv run --locked python -m hand_gesture_classification.compare_track_b_features \
 | 28 × 28 | 4 × 4 | 1,108 | 0.8744 | 87.43% | 143 |
 | 64 × 64 | 4 × 4 | 1,108 | 0.8989 | 89.89% | 127 |
 | 64 × 64 | 8 × 8 | 2,548 | **0.9350** | **93.49%** | **105** |
+
+### Full training split with higher-resolution HOG
+
+Fit the 2,548-feature configuration on all 65,656 training photos. The pixel features still come from the 28 × 28 crop. The HOG features come from a 64 × 64 crop divided into an 8 × 8 grid of cells.
+
+```sh
+uv run --locked python -m hand_gesture_classification.train_track_b \
+  --train-photos 0 --c 4 --features pixels-hog64 \
+  --output-dir artifacts/track_b_full_c4_hog64
+```

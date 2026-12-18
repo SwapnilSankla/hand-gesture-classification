@@ -36,3 +36,10 @@ def pixel_hog_features(hand_crop: Image.Image) -> NDArray[np.float32]:
     """Return the 784 pixel values followed by the 324 HOG values."""
     grayscale = grayscale_crop(hand_crop)
     return np.concatenate((grayscale_pixels(grayscale), hog_features(grayscale)))
+
+
+def pixel_hog64_features(hand_crop: Image.Image) -> NDArray[np.float32]:
+    """Combine 28 × 28 pixels with HOG from an 8 × 8 grid on a 64 × 64 crop."""
+    grayscale_64 = grayscale_crop(hand_crop, size=64)
+    grayscale_28 = grayscale_64.resize((28, 28), Image.Resampling.BILINEAR)
+    return np.concatenate((grayscale_pixels(grayscale_28), hog_features(grayscale_64, cell_size=8)))

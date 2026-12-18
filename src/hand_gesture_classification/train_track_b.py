@@ -17,7 +17,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
-from .classification import pixel_features, pixel_hog_features
+from .classification import pixel_features, pixel_hog_features, pixel_hog64_features
 from .data import HandAnnotation, load_hand_crop, read_annotations, split_by_person
 
 
@@ -33,12 +33,17 @@ def extract_features(
 
 
 def main() -> None:
+    feature_extractors = {
+        "pixels": pixel_features,
+        "pixels-hog": pixel_hog_features,
+        "pixels-hog64": pixel_hog64_features,
+    }
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_b_baseline"))
     parser.add_argument("--train-photos", type=int, default=10_000, help="Use 0 for the entire training split.")
     parser.add_argument("--c", type=float, default=1.0, help="Regularization parameter for the RBF SVM.")
-    parser.add_argument("--features", choices=("pixels", "pixels-hog"), default="pixels")
+    parser.add_argument("--features", choices=feature_extractors, default="pixels")
     args = parser.parse_args()
     if not isfinite(args.c) or args.c <= 0:
         parser.error("C must be a positive, finite number.")
@@ -63,7 +68,7 @@ def main() -> None:
         raise ValueError("Every gesture must appear in the training sample and local test split.")
 
     photos = args.data_dir / "photos/train"
-    extract = pixel_hog_features if args.features == "pixels-hog" else pixel_features
+    extract = feature_extractors[args.features]
     print(f"Extracting features for {len(train_sample):,} training photos.", flush=True)
     x_train = extract_features(photos, train_sample, extract)
     model = make_pipeline(StandardScaler(), SVC(kernel="rbf", C=args.c, gamma="scale"))
