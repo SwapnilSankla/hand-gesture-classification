@@ -3,6 +3,7 @@
 import argparse
 import json
 import random
+from math import isfinite
 from pathlib import Path
 from time import perf_counter
 
@@ -30,7 +31,10 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_b_baseline"))
     parser.add_argument("--train-photos", type=int, default=10_000, help="Use 0 for the entire training split.")
+    parser.add_argument("--c", type=float, default=1.0, help="Regularization parameter for the RBF SVM.")
     args = parser.parse_args()
+    if not isfinite(args.c) or args.c <= 0:
+        parser.error("C must be a positive, finite number.")
 
     seed = 42
     test_size = 0.2
@@ -54,8 +58,8 @@ def main() -> None:
     photos = args.data_dir / "photos/train"
     print(f"Extracting features for {len(train_sample):,} training photos.", flush=True)
     x_train = extract_features(photos, train_sample)
-    model = make_pipeline(StandardScaler(), SVC(kernel="rbf", C=1, gamma="scale"))
-    print("Fitting the Track B baseline.", flush=True)
+    model = make_pipeline(StandardScaler(), SVC(kernel="rbf", C=args.c, gamma="scale"))
+    print(f"Fitting the Track B RBF SVM with C={args.c:g}.", flush=True)
     start = perf_counter()
     model.fit(x_train, y_train)
     fit_seconds = perf_counter() - start
@@ -75,6 +79,8 @@ def main() -> None:
         "train_people": len(train_users),
         "train_photos_available": len(train),
         "train_photos_used": len(train_sample),
+        "svc_c": args.c,
+        "svc_gamma": "scale",
         "local_test_people": len(test_users),
         "local_test_photos": len(test),
         "shared_people": len(shared_users),

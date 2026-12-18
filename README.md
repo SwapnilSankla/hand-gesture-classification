@@ -105,3 +105,12 @@ The runner saves fold-average macro-F1, accuracy, fit time, and the tested setti
 | Linear SVM | `C=0.01` | 0.5221 | 53.05% | 23.69 s |
 
 The table shows the highest-macro-F1 configuration for each family and the original RBF settings for comparison. Fit times come from the concurrent run and exclude prediction and image preprocessing.
+
+### Full training split with the selected RBF setting
+
+The cross-validation comparison selected `C=4`. To fit that setting on all 65,656 training photos and evaluate it on the same local test split as the `C=1` reference, run the following command.
+
+```sh
+uv run --locked python -m hand_gesture_classification.train_track_b \
+  --train-photos 0 --c 4 --output-dir artifacts/track_b_full_c4
+```
