@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from random import Random
@@ -18,6 +19,7 @@ from sklearn.svm import LinearSVC
 from .data import HandAnnotation, normalized_box_to_pixels, read_annotations, split_by_person
 from .detection import (
     Box,
+    ScoredWindow,
     aligned_hand_features,
     box_iou,
     crop_detection_window,
@@ -65,14 +67,15 @@ def initial_features(
     return features, labels
 
 
+def hard_negative_features(windows: Iterable[ScoredWindow], truth: Box) -> list[NDArray[np.float32]]:
+    false_positives = (window for window in windows if box_iou(window.box, truth) < 0.1)
+    distinct = non_maximum_suppression(false_positives, limit=3)
+    return [window.features.copy() for window in distinct]
+
+
 def mine_photo(photos: Path, row: HandAnnotation, model: LinearSVC) -> list[NDArray[np.float32]]:
     with Image.open(image_path(photos, row)) as photo:
-        truth = annotated_box(row, photo.size)
-        false_positives = (
-            window for window in scan_windows(photo, model) if box_iou(window.box, truth) < 0.1
-        )
-        distinct = non_maximum_suppression(false_positives, limit=3)
-        return [window.features.copy() for window in distinct]
+        return hard_negative_features(scan_windows(photo, model), annotated_box(row, photo.size))
 
 
 def aligned_features_for_photo(photos: Path, row: HandAnnotation) -> list[NDArray[np.float32]]:

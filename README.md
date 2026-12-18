@@ -92,6 +92,18 @@ uv run --locked python -m hand_gesture_classification.train_track_a_contours
 
 Choosing the best contour box using the ground truth would reach IoU ≥ 0.5 on 34 of 400 photos. This diagnostic measures the limit of the candidate boxes produced by this mask, independently of how the model ranks them.
 
+### Top-20 HOG box reranker
+
+The original detector returns the window with the highest SVM margin. The reranker rescans the same test photo with that detector and chooses among up to 20 candidates after non-maximum suppression. It predicts IoU from pooled HOG histograms in nine spatial regions, the SVM margin and rank, and normalized box location and size.
+
+The reranker trains on candidates from three person-grouped folds inside the same 10,000 Track A training photos. Each fold detector uses scanner-aligned positives, balanced class weights, and one round of hard-negative mining from its training people. Only its predictions for held-out people become examples for the reranker.
+
+```sh
+uv run --locked python -m hand_gesture_classification.rerank_track_a
+```
+
+The command loads `artifacts/track_a_10000_aligned/model.joblib` for the local test evaluation. It writes the fitted reranker and paired predictions to `artifacts/track_a_reranked/`.
+
 ## Track B baseline
 
 ### 1. Prepare the data

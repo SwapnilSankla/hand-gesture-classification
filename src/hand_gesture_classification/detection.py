@@ -154,27 +154,35 @@ def scan_windows(
     photo: Image.Image, model: LinearSVC, *, best_per_scale: bool = False
 ) -> Iterator[ScoredWindow]:
     """Yield positive-margin windows, or the best window per scale at any margin."""
+    for _, window in scan_windows_for_models(photo, (model,), best_per_scale=best_per_scale):
+        yield window
+
+
+def scan_windows_for_models(
+    photo: Image.Image, models: tuple[LinearSVC, ...], *, best_per_scale: bool = False
+) -> Iterator[tuple[int, ScoredWindow]]:
+    """Reuse a photo's HOG maps when scoring it with several detectors."""
     width, height = photo.size
     step = STRIDE // CELL_SIZE
-    weights = model.coef_[0].astype(np.float32)
-    intercept = np.float32(model.intercept_[0])
+    parameters = [(model.coef_[0].astype(np.float32), np.float32(model.intercept_[0])) for model in models]
 
     for level in image_pyramid(photo):
         # Compute the HOG map once per scale so overlapping windows share blocks.
         blocks = hog_blocks(level)
         views = sliding_window_view(blocks, (BLOCKS_PER_WINDOW, BLOCKS_PER_WINDOW), axis=(0, 1))
         windows = np.moveaxis(views[::step, ::step], (-2, -1), (2, 3))
-        features = windows.reshape(*windows.shape[:2], weights.size)
-        scores = np.einsum("ijk,k->ij", features, weights) + intercept
-
+        features = windows.reshape(*windows.shape[:2], -1)
         scale_x, scale_y = width / level.width, height / level.height
-        if best_per_scale:
-            locations = [np.unravel_index(scores.argmax(), scores.shape)]
-        else:
-            locations = np.argwhere(scores > 0)
-        for row, column in locations:
-            x, y = int(column) * STRIDE, int(row) * STRIDE
-            yield ScoredWindow(window_box(x, y, scale_x, scale_y), float(scores[row, column]), features[row, column])
+        for index, (weights, intercept) in enumerate(parameters):
+            scores = np.einsum("ijk,k->ij", features, weights) + intercept
+            if best_per_scale:
+                locations = [np.unravel_index(scores.argmax(), scores.shape)]
+            else:
+                locations = np.argwhere(scores > 0)
+            for row, column in locations:
+                x, y = int(column) * STRIDE, int(row) * STRIDE
+                box = window_box(x, y, scale_x, scale_y)
+                yield index, ScoredWindow(box, float(scores[row, column]), features[row, column])
 
 
 def non_maximum_suppression(
