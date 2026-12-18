@@ -67,6 +67,16 @@ uv run --locked python -m hand_gesture_classification.train_track_a \
   --output-dir artifacts/track_a_10000_aligned
 ```
 
+| Metric on the same 400 local test photos | Balanced, original positives | Balanced, extra scanner-aligned positives |
+| --- | ---: | ---: |
+| Returned-box mean IoU | 0.0632 | **0.1320** |
+| Returned box at IoU ≥ 0.5 | 20 | **50** |
+| Missed detections | 105 | **0** |
+| Top-ranked mean IoU before cutoff | 0.0858 | **0.1320** |
+| Top-ranked box at IoU ≥ 0.5 before cutoff | 27 | **50** |
+
+The run added 27,534 scanner-aligned positives from 9,342 of the 10,000 training photos. Both models used the same SVM settings and mining procedure. Each model mined its own false positives.
+
 ## Track B baseline
 
 ### 1. Prepare the data
