@@ -123,6 +123,13 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a \
 
 The runner saves the fold-held-out features and annotated IoUs in `training_candidates.npz` with the trained model and local test predictions.
 
+| Reranker on the same 400 local test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Predict IoU with a regressor | 0.2598 | 25.00% (100/400) |
+| Predict IoU ≥ 0.5 with a classifier | **0.2739** | **28.50% (114/400)** |
+
+Both runs used 199,950 candidates generated from the same person-grouped folds. Of those, 5,251 qualified as positives for the classifier. On the local test split, the classifier moved 27 photos above the 0.5 IoU threshold and 13 below it. The same top-20 shortlist contained a qualifying box on 197 photos.
+
 ## Track B baseline
 
 ### 1. Prepare the data
