@@ -6,10 +6,10 @@ from PIL import Image, ImageOps
 from skimage.feature import hog
 
 
-def grayscale_crop(hand_crop: Image.Image) -> Image.Image:
-    """Prepare the shared 28 × 28 grayscale image for Track B."""
+def grayscale_crop(hand_crop: Image.Image, size: int = 28) -> Image.Image:
+    """Fit and pad a hand crop, then prepare it at the requested resolution."""
     square = ImageOps.pad(hand_crop, (64, 64), Image.Resampling.BILINEAR, color=0)
-    return square.convert("L").resize((28, 28), Image.Resampling.BILINEAR)
+    return square.convert("L").resize((size, size), Image.Resampling.BILINEAR)
 
 
 def grayscale_pixels(grayscale: Image.Image) -> NDArray[np.float32]:
@@ -21,12 +21,12 @@ def pixel_features(hand_crop: Image.Image) -> NDArray[np.float32]:
     return grayscale_pixels(grayscale_crop(hand_crop))
 
 
-def hog_features(grayscale: Image.Image) -> NDArray[np.float32]:
-    """Describe edge directions in four by four cells of a 28 × 28 crop."""
+def hog_features(grayscale: Image.Image, cell_size: int = 7) -> NDArray[np.float32]:
+    """Describe edge directions in overlapping blocks of square cells."""
     return hog(
         np.asarray(grayscale, dtype=np.float32),
         orientations=9,
-        pixels_per_cell=(7, 7),
+        pixels_per_cell=(cell_size, cell_size),
         cells_per_block=(2, 2),
         block_norm="L2-Hys",
     )

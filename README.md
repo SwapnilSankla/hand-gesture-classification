@@ -154,3 +154,18 @@ uv run --locked python -m hand_gesture_classification.train_track_b \
 | Pixels + HOG | **0.9349** | **93.56%** | **15,760** | **283** |
 
 Each model used the same 65,656 training photos and 16,844 local test photos. Scoring a crop with the saved combined model requires the same pixel and HOG feature extraction used for training.
+
+### HOG resolution experiment
+
+Inspecting `one` and `two_up` mistakes showed examples where adjacent fingers became hard to distinguish at 28 × 28. This experiment keeps the 784 raw pixel features, RBF SVM settings, 10,000-photo sample, and person-grouped folds fixed while changing the HOG input resolution and cell grid.
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_b_features \
+  --compare-hog-resolution --output-dir artifacts/track_b_hog_resolution
+```
+
+| HOG input | HOG cell grid | Total features | Mean macro-F1 | Mean accuracy | `one` and `two_up` confusions |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 28 × 28 | 4 × 4 | 1,108 | 0.8744 | 87.43% | 143 |
+| 64 × 64 | 4 × 4 | 1,108 | 0.8989 | 89.89% | 127 |
+| 64 × 64 | 8 × 8 | 2,548 | **0.9350** | **93.49%** | **105** |

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 from joblib import parallel_config
+from PIL import Image
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
 from sklearn.model_selection import cross_val_predict
 from sklearn.pipeline import make_pipeline
@@ -22,6 +23,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_b_features"))
+    parser.add_argument("--compare-hog-resolution", action="store_true", help="Compare 28 and 64 pixel HOG inputs.")
     args = parser.parse_args()
 
     seed = 42
@@ -35,15 +37,28 @@ def main() -> None:
     photos = args.data_dir / "photos/train"
     raw_pixels = []
     gradients = []
+    hog_64_coarse = []
+    hog_64_fine = []
     for row in sample:
         crop = load_hand_crop(photos / f"{row.image_id}.jpg", row)
-        grayscale = grayscale_crop(crop)
+        grayscale_64 = grayscale_crop(crop, size=64)
+        grayscale = grayscale_64.resize((28, 28), Image.Resampling.BILINEAR)
         raw_pixels.append(grayscale_pixels(grayscale))
         gradients.append(hog_features(grayscale))
+        if args.compare_hog_resolution:
+            hog_64_coarse.append(hog_features(grayscale_64, cell_size=16))
+            hog_64_fine.append(hog_features(grayscale_64, cell_size=8))
 
     pixels = np.stack(raw_pixels)
     hog = np.stack(gradients)
-    representations = {"Pixels": pixels, "HOG": hog, "Pixels + HOG": np.hstack((pixels, hog))}
+    if args.compare_hog_resolution:
+        representations = {
+            "Pixels + HOG 28 (4 x 4 cells)": np.hstack((pixels, hog)),
+            "Pixels + HOG 64 (4 x 4 cells)": np.hstack((pixels, np.stack(hog_64_coarse))),
+            "Pixels + HOG 64 (8 x 8 cells)": np.hstack((pixels, np.stack(hog_64_fine))),
+        }
+    else:
+        representations = {"Pixels": pixels, "HOG": hog, "Pixels + HOG": np.hstack((pixels, hog))}
     results = []
     model = make_pipeline(StandardScaler(), SVC(kernel="rbf", C=4, gamma="scale"))
     with parallel_config(backend="loky", inner_max_num_threads=1):
