@@ -112,6 +112,17 @@ The command loads `artifacts/track_a_10000_aligned/model.joblib` for the local t
 
 The reranker fit on 199,950 candidates from the fold-held-out photos. It moved 56 local test photos above the 0.5 IoU threshold and six below it. The last row measures how much overlap the shortlist can offer when the annotation is available.
 
+#### Rerank by the chance of reaching IoU 0.5
+
+Keep the same shortlist, person-grouped folds, and 88 ranking features. Train a gradient-boosted classifier on whether each candidate reaches IoU ≥ 0.5 and choose the candidate with the highest predicted probability for that label.
+
+```sh
+uv run --locked python -m hand_gesture_classification.rerank_track_a \
+  --objective iou-at-least-half --output-dir artifacts/track_a_reranked_classifier
+```
+
+The runner saves the fold-held-out features and annotated IoUs in `training_candidates.npz` with the trained model and local test predictions.
+
 ## Track B baseline
 
 ### 1. Prepare the data

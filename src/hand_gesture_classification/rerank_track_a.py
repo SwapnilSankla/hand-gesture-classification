@@ -12,7 +12,7 @@ import numpy as np
 from joblib import Parallel, delayed, parallel_config
 from numpy.typing import NDArray
 from PIL import Image
-from sklearn.ensemble import HistGradientBoostingRegressor
+from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.svm import LinearSVC
 
@@ -36,6 +36,7 @@ from .train_track_a import (
 
 
 SHORTLIST_SIZE = 20
+type BoxRanker = HistGradientBoostingClassifier | HistGradientBoostingRegressor
 
 
 def shortlist(photo: Image.Image, detector: LinearSVC) -> list[ScoredWindow]:
@@ -171,13 +172,18 @@ class RankedPrediction:
 
 
 def score_photo(
-    photos: Path, row: HandAnnotation, detector: LinearSVC, ranker: HistGradientBoostingRegressor
+    photos: Path, row: HandAnnotation, detector: LinearSVC, ranker: BoxRanker
 ) -> RankedPrediction:
     with Image.open(image_path(photos, row)) as photo:
         windows = shortlist(photo, detector)
         if not windows:
             return RankedPrediction(row.image_id, (0.0, 0.0, 0.0, 0.0), 0.0, 0.0, 0.0, 0)
-        chosen = int(ranker.predict(ranking_features(windows, photo.size)).argmax())
+        features = ranking_features(windows, photo.size)
+        if isinstance(ranker, HistGradientBoostingClassifier):
+            scores = ranker.predict_proba(features)[:, 1]
+        else:
+            scores = ranker.predict(features)
+        chosen = int(scores.argmax())
         left, top, right, bottom = windows[chosen].box
         width, height = photo.size
         box = (left / width, top / height, (right - left) / width, (bottom - top) / height)
@@ -192,6 +198,7 @@ def main() -> None:
     parser.add_argument("--detector", type=Path, default=Path("artifacts/track_a_10000_aligned/model.joblib"))
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_a_reranked"))
     parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--objective", choices=("iou", "iou-at-least-half"), default="iou")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("The number of workers must be positive.")
@@ -237,9 +244,16 @@ def main() -> None:
     if not arrays:
         raise ValueError("The fold detectors produced no candidates for reranker training.")
 
-    print(f"Fitting the reranker on {len(target_ious):,} held-out candidates.", flush=True)
-    ranker = HistGradientBoostingRegressor(max_iter=120, min_samples_leaf=40, early_stopping=False, random_state=seed)
-    ranker.fit(np.concatenate(arrays), target_ious)
+    training_features = np.concatenate(arrays)
+    ious = np.asarray(target_ious)
+    usable = ious >= 0.5
+    classify = args.objective == "iou-at-least-half"
+    estimator = HistGradientBoostingClassifier if classify else HistGradientBoostingRegressor
+    if classify and np.unique(usable).size != 2:
+        raise ValueError("The classifier needs candidates on both sides of IoU 0.5.")
+    print(f"Fitting the {args.objective} reranker on {ious.size:,} held-out candidates.", flush=True)
+    ranker = estimator(max_iter=120, min_samples_leaf=40, early_stopping=False, random_state=seed)
+    ranker.fit(training_features, usable if classify else ious)
 
     print(f"Scoring {len(test_sample):,} local test photos.", flush=True)
     results = [score_photo(photos, row, detector, ranker) for row in test_sample]
@@ -254,7 +268,9 @@ def main() -> None:
         "train_people": len(set(people)),
         "folds": len(fold_detectors),
         "fold_scoring_photos": np.bincount(held_out).tolist(),
+        "objective": args.objective,
         "reranker_training_candidates": len(target_ious),
+        "reranker_training_candidates_at_iou_0_5": int(np.count_nonzero(usable)),
         "reranker_training_photos_with_candidates": len(arrays),
         "shortlist_limit": SHORTLIST_SIZE,
         "local_test_photos": len(results),
@@ -269,6 +285,7 @@ def main() -> None:
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     joblib.dump(ranker, args.output_dir / "reranker.joblib")
+    np.savez(args.output_dir / "training_candidates.npz", features=training_features, ious=ious)
     (args.output_dir / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     with (args.output_dir / "local_predictions.csv").open("w", encoding="utf-8", newline="") as output:
         writer = csv.writer(output)
