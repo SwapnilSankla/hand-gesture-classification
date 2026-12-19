@@ -92,6 +92,34 @@ uv run --locked python -m hand_gesture_classification.train_track_a_contours
 
 Choosing the best contour box using the ground truth would reach IoU ≥ 0.5 on 34 of 400 photos. This diagnostic measures the limit of the candidate boxes produced by this mask, independently of how the model ranks them.
 
+#### Colour, morphology, and contour comparisons
+
+Split the 10,000 training photos by person again. Fit each contour ranker on the same 3,000 inner training photos and score it on the same 600 inner validation photos. Select by mean IoU at each stage, refit on all 10,000 training photos, and evaluate on the 400 local test photos.
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_contour_stages
+```
+
+The runner writes settings, individual validation scores, test predictions, and failure slices under `artifacts/track_a_contour_stages/`. Candidate coverage is the share of photos with at least one contour box at IoU ≥ 0.5. Lighting is grouped by mean grayscale intensity inside the annotated hand box. Background variation is grouped by the grayscale standard deviation outside that box, which is a proxy that also includes other visible objects.
+
+| Stage | Configuration | Validation mean IoU | Validation share at IoU ≥ 0.5 | Candidate coverage |
+| --- | --- | ---: | ---: | ---: |
+| Colour | Original YCbCr | 0.0651 | 4.00% | 5.50% |
+| Colour | RGB | 0.0865 | 4.67% | 7.00% |
+| Colour | HSV | 0.1088 | 5.83% | 8.67% |
+| Colour | Wider YCbCr | 0.0355 | 1.83% | 2.83% |
+| Colour | Tighter YCbCr | **0.1192** | 6.83% | 9.33% |
+| Morphology | Raw mask | 0.1323 | 7.33% | 10.00% |
+| Morphology | Opening only | **0.1334** | 7.83% | 10.83% |
+| Morphology | Opening plus stronger closing | 0.1118 | 6.00% | 8.67% |
+| Contours | Allow smaller components | 0.1316 | 7.67% | 10.83% |
+| Contours | 10% box padding per side | 0.1109 | 6.17% | 9.17% |
+| Contours | Omit contour compactness from the ranker | **0.1373** | 8.17% | 10.83% |
+
+The refit contour model scored **0.1689 mean IoU** and **12.75% at IoU ≥ 0.5** on the 400 local test photos. The original contour model scored 0.0840 and 6.75%. The fine-HOG classifier scored 0.2804 and 28.25% on the same photos.
+
+Of the 349 contour failures at IoU 0.5, 16 photos had no box, 325 had boxes that all fell below 0.5, and eight had a qualifying box ranked lower. Small hands had mean IoU 0.1357 across 135 photos, and large hands had mean IoU 0.2094 across 45. The gallery shows masks that merge the hand with similar-coloured backgrounds, plus examples where the ranker selects a face or a background region.
+
 ### Top-20 HOG box reranker
 
 The original detector returns the window with the highest SVM margin. The reranker rescans the same test photo with that detector and chooses among up to 20 candidates after non-maximum suppression. It predicts IoU from pooled HOG histograms in nine spatial regions, the SVM margin and rank, and normalized box location and size.
