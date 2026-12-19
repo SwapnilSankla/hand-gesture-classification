@@ -347,6 +347,23 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a_rectangles 
 
 Adding the three cues moved 47 photos above IoU 0.5 and 32 below it. A paired bootstrap resampling people gave a 95% interval of +0.0211 to +0.0744 for the mean-IoU gain over the weighted rectangle classifier. Candidate coverage and the refiner matched the weighted run.
 
+#### Upweight high-scoring wrong boxes
+
+Train a temporary reranker on two of the three person-grouped folds and score the third. On each held-out photo, flag the top-scoring box if it falls below IoU 0.5 and another sampled candidate reaches IoU 0.5. Repeat for all three folds. Multiply each flagged box's existing sample weight by three, then train the final reranker on all 10,000 training photos. The flags use IoU before refinement, which matches the classifier's training label.
+
+```sh
+uv run --locked python -m hand_gesture_classification.rerank_track_a_rectangles \
+  --hard-negative-reference artifacts/track_a_rectangles_colour \
+  --output-dir artifacts/track_a_rectangles_hard_negatives
+```
+
+| Same 400 local test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Weighted rectangle classifier with colour and contour cues | 0.3983 | 47.75% (191/400) |
+| Same classifier with hard-negative weights | **0.4085** | **52.50% (210/400)** |
+
+The three folds flagged 1,097, 1,089, and 1,106 candidates. On the local test set, 34 photos moved above the IoU threshold and 15 moved below it. The paired 95% bootstrap interval resampling people was −0.0114 to +0.0320 for the mean-IoU change. The refiner and per-photo candidate coverage matched the colour-cue run.
+
 ## Track B baseline
 
 ### 1. Prepare the data

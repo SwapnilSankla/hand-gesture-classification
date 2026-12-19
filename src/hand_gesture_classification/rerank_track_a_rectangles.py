@@ -11,6 +11,7 @@ import joblib
 import numpy as np
 from joblib import Parallel, delayed, parallel_config
 from PIL import Image
+from sklearn.base import clone
 from sklearn.ensemble import HistGradientBoostingClassifier
 
 from .color_contours import ContourSettings, candidate_colour_cues
@@ -31,6 +32,7 @@ from .train_track_a import image_path
 
 ASPECT_RATIOS = (0.67, 1.50)
 IOU_THRESHOLDS = (0.10, 0.25, 0.50, 0.75)
+HARD_NEGATIVE_WEIGHT = 3.0
 
 
 def anchors_from_corners(boxes: np.ndarray) -> np.ndarray:
@@ -83,6 +85,46 @@ def weighted_rectangle_samples(ious: np.ndarray, seed: int) -> tuple[np.ndarray,
             indices.append(np.asarray(sampled, dtype=np.intp))
             weights.append(np.full(len(sampled), len(eligible) / len(sampled)))
     return np.concatenate(indices), np.concatenate(weights)
+
+
+def hard_negative_indices(owners: np.ndarray, scores: np.ndarray, positive: np.ndarray) -> np.ndarray:
+    """Find top-ranked negatives on photos that also have a positive candidate."""
+    order = np.argsort(owners, kind="stable")
+    boundaries = np.flatnonzero(np.diff(owners[order])) + 1
+    mistakes = []
+    for photo_rows in np.split(order, boundaries):
+        if positive[photo_rows].any():
+            highest = photo_rows[np.argmax(scores[photo_rows])]
+            if not positive[highest]:
+                mistakes.append(highest)
+    return np.asarray(mistakes, dtype=np.intp)
+
+
+def mine_hard_negatives(
+    ranker: HistGradientBoostingClassifier, features: np.ndarray, positive: np.ndarray,
+    weights: np.ndarray, owners: np.ndarray, folds: np.ndarray,
+) -> tuple[np.ndarray, list[dict]]:
+    """Use out-of-fold predictions to upweight ranking mistakes for the final fit."""
+    candidate_folds = folds[owners]
+    adjusted = weights.copy()
+    report = []
+    for fold in np.unique(folds):
+        held_out = candidate_folds == fold
+        training = ~held_out
+        rows = np.flatnonzero(held_out)
+        ranker_fold = clone(ranker).fit(
+            features[training], positive[training], sample_weight=weights[training],
+        )
+        scores = ranker_fold.predict_proba(features[rows])[:, 1]
+        mistakes = rows[hard_negative_indices(owners[rows], scores, positive[rows])]
+        adjusted[mistakes] *= HARD_NEGATIVE_WEIGHT
+        report.append({
+            "fold": int(fold),
+            "held_out_photos": int(np.count_nonzero(folds == fold)),
+            "mined_candidates": int(mistakes.size),
+        })
+        print(f"  Fold {fold + 1}: upweighted {mistakes.size:,} top-ranked wrong boxes.", flush=True)
+    return adjusted, report
 
 
 def training_rectangles(
@@ -202,16 +244,24 @@ def main() -> None:
     references.add_argument("--weighted-reference", type=Path, help="Use weighted sampling and keep this run's refiner fixed.")
     references.add_argument("--ordinal-reference", type=Path, help="Keep a weighted run's refiner and 0.50 classifier fixed.")
     references.add_argument("--colour-reference", type=Path, help="Add colour cues to a weighted run with its refiner fixed.")
+    references.add_argument("--hard-negative-reference", type=Path, help="Upweight held-out ranking mistakes from a colour-cue run.")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("The number of workers must be positive.")
-    weighted_reference = args.colour_reference or args.ordinal_reference or args.weighted_reference
+    weighted_reference = (
+        args.hard_negative_reference or args.colour_reference or args.ordinal_reference or args.weighted_reference
+    )
     weighted = weighted_reference is not None
     if weighted and weighted_reference.resolve() == args.output_dir.resolve():
         parser.error("The weighted run needs a separate output directory from its reference.")
     fixed_models = joblib.load(weighted_reference / "model.joblib") if weighted else None
+    original = None
+    if args.hard_negative_reference or args.colour_reference or args.ordinal_reference:
+        original = json.loads((weighted_reference / "metrics.json").read_text(encoding="utf-8"))
     colour = None
-    if args.colour_reference:
+    if args.hard_negative_reference:
+        colour = ContourSettings(**original["colour_settings"])
+    elif args.colour_reference:
         selected = json.loads(Path("artifacts/track_a_contour_stages/metrics.json").read_text(encoding="utf-8"))
         colour = ContourSettings(**selected["selected_settings"])
 
@@ -267,6 +317,12 @@ def main() -> None:
         square = np.column_stack((square, np.concatenate(square_colour)))
     features = np.concatenate((square, rectangles))
     targets = np.concatenate((square_ious, rectangle_ious))
+    if args.hard_negative_reference:
+        photo_indices = np.arange(len(training))
+        owners = np.concatenate((
+            np.repeat(photo_indices, counts),
+            np.repeat(photo_indices, [part.size for part in rect_ious]),
+        ))
     del square_features, square, rectangles, rect_features, rect_ious, rect_actual, truth, anchors
     print(f"Fitting the ranking classifier on {len(targets):,} square and rectangular candidates.", flush=True)
     ranker = HistGradientBoostingClassifier(max_iter=120, min_samples_leaf=40, early_stopping=False, random_state=seed)
@@ -274,6 +330,13 @@ def main() -> None:
         weights = np.concatenate(rect_weights)
         sample_weights = np.concatenate((np.ones(len(square_ious)), weights))
         refiners = fixed_models["refiners"]
+        if args.hard_negative_reference:
+            print("Mining top-ranked wrong boxes on held-out people.", flush=True)
+            ranker = clone(fixed_models["ranker"])
+            sample_weights, mined_folds = mine_hard_negatives(
+                ranker, features, targets >= 0.5, sample_weights, owners, folds,
+            )
+            print("Fitting the final classifier with the upweighted negatives.", flush=True)
         if args.ordinal_reference:
             params = fixed_models["ranker"].get_params()
             classifiers = []
@@ -313,13 +376,15 @@ def main() -> None:
                 raise ValueError("The weighted run must keep the reference candidate boxes and refiner fixed.")
         report["fixed_refiner"] = str(weighted_reference / "model.joblib")
         report["weighted_rectangle_positive_fraction"] = float(np.average(rectangle_ious >= 0.5, weights=weights))
-    if args.ordinal_reference or args.colour_reference:
-        original = json.loads((weighted_reference / "metrics.json").read_text(encoding="utf-8"))
+    if original is not None:
         for field in ("training_candidates", "rectangular_training_candidates", "fold_coverage", "weighted_rectangle_positive_fraction"):
             if report[field] != original[field]:
                 raise ValueError(f"The run must reuse the weighted training set. Mismatch: {field}.")
     if args.ordinal_reference:
         report["iou_thresholds"] = IOU_THRESHOLDS
+    if args.hard_negative_reference:
+        report["hard_negative_weight_multiplier"] = HARD_NEGATIVE_WEIGHT
+        report["hard_negative_folds"] = mined_folds
     if colour is not None:
         report["colour_settings"] = asdict(colour)
         report["colour_features"] = ["mask_fill", "surrounding_mask_fill", "best_contour_iou"]
