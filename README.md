@@ -244,6 +244,13 @@ uv run --locked python -m hand_gesture_classification.refine_track_a_boxes
 
 The command checks each original selection against the stored reranker output and saves paired predictions and the fitted regressors in `artifacts/track_a_refined/`.
 
+| Same 400 local test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Fixed reranker, original box | 0.3060 | 34.00% (136/400) |
+| Same selection after box refinement | **0.3515** | **42.00% (168/400)** |
+
+The refiner trained on 35,845 fold-held-out candidates. Refinement moved 42 photos above the 0.5 IoU threshold and ten below it. A paired bootstrap resampling people gave a 95% interval of +0.0341 to +0.0570 for the mean-IoU gain.
+
 ## Track B baseline
 
 ### 1. Prepare the data
