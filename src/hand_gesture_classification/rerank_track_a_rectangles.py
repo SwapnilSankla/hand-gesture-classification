@@ -1,0 +1,240 @@
+"""Add rectangular boxes around fold-held-out HOG windows and score them."""
+
+import argparse
+import csv
+import json
+from pathlib import Path
+from random import Random
+
+import joblib
+import numpy as np
+from joblib import Parallel, delayed, parallel_config
+from PIL import Image
+from sklearn.ensemble import HistGradientBoostingClassifier
+
+from .data import HandAnnotation, normalized_box_to_pixels, read_annotations, split_by_person
+from .detection import crop_detection_window, hog_blocks
+from .refine_track_a_boxes import (
+    TRAIN_MIN_IOU,
+    anchor_corners,
+    cached_box_geometry,
+    correction_targets,
+    fit_refiners,
+    ious_for_boxes,
+    refine_boxes,
+)
+from .rerank_track_a import best_ranked_index, person_fold_assignments, ranking_features, shortlist
+from .train_track_a import image_path
+
+
+ASPECT_RATIOS = (0.67, 1.50)
+
+
+def anchors_from_corners(boxes: np.ndarray) -> np.ndarray:
+    return np.hstack(((boxes[:, :2] + boxes[:, 2:]) / 2, boxes[:, 2:] - boxes[:, :2]))
+
+
+def rectangular_proposals(anchors: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Vary width-to-height ratio while preserving center and area before clipping."""
+    boxes = []
+    for ratio in ASPECT_RATIOS:
+        adjusted = anchors.copy()
+        adjusted[:, 2:] *= np.sqrt((ratio, 1 / ratio))
+        boxes.append(np.clip(anchor_corners(adjusted), 0, 1))
+    return np.concatenate(boxes), np.tile(np.arange(len(anchors)), len(ASPECT_RATIOS)), np.repeat(ASPECT_RATIOS, len(anchors))
+
+
+def rectangle_features(
+    photo: Image.Image, boxes: np.ndarray, seed_features: np.ndarray, ratios: np.ndarray,
+) -> np.ndarray:
+    anchors = anchors_from_corners(boxes)
+    vectors = []
+    for box, anchor, seed, ratio in zip(boxes, anchors, seed_features, ratios, strict=True):
+        left, top, right, bottom = box
+        bounds = normalized_box_to_pixels((left, top, right - left, bottom - top), photo.size)
+        hog = hog_blocks(crop_detection_window(photo, bounds)).mean(axis=(2, 3)).ravel()
+        # Preserve the original seed's margin, margin gap, and rank.
+        vectors.append(np.concatenate((hog, seed[-7:-4], anchor, [ratio])))
+    return np.asarray(vectors, dtype=np.float32)
+
+
+def rectangle_training_indices(ious: np.ndarray, seed: int) -> np.ndarray:
+    positives = np.flatnonzero(ious >= 0.5)
+    near = np.flatnonzero((ious >= TRAIN_MIN_IOU) & (ious < 0.5))
+    near = near[np.argsort(-ious[near], kind="stable")[:12]]
+    background = np.flatnonzero(ious < TRAIN_MIN_IOU).tolist()
+    background = Random(seed).sample(background, min(12, len(background)))
+    return np.concatenate((positives, near, np.asarray(background, dtype=np.intp)))
+
+
+def training_rectangles(
+    photos: Path, row: HandAnnotation, seed_features: np.ndarray, anchors: np.ndarray, seed: int,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    boxes, origins, ratios = rectangular_proposals(anchors)
+    x, y, w, h = row.box
+    ious = ious_for_boxes(boxes, np.asarray((x, y, x + w, y + h)))
+    keep = rectangle_training_indices(ious, seed)
+    with Image.open(image_path(photos, row)) as photo:
+        features = rectangle_features(photo.convert("L"), boxes[keep], seed_features[origins[keep]], ratios[keep])
+    return features, ious[keep], float(ious.max())
+
+
+def load_predictions(path: Path) -> list[dict[str, str]]:
+    with path.open(encoding="utf-8", newline="") as source:
+        return list(csv.DictReader(source))
+
+
+def summarize_fold_coverage(folds: np.ndarray, square_best: np.ndarray, rect_best: np.ndarray) -> list[dict]:
+    validation = []
+    for fold in range(3):
+        mask = folds == fold
+        expanded = np.maximum(square_best[mask], rect_best[mask])
+        validation.append({
+            "fold": fold + 1,
+            "photos": int(mask.sum()),
+            "square_coverage": int(np.count_nonzero(square_best[mask] >= 0.5)),
+            "expanded_coverage": int(np.count_nonzero(expanded >= 0.5)),
+            "square_mean_best_iou": float(square_best[mask].mean()),
+            "expanded_mean_best_iou": float(expanded.mean()),
+        })
+    return validation
+
+
+def evaluate_models(
+    photos: Path, test_sample: list[HandAnnotation], reference: dict, cache_dir: Path, refiner_dir: Path,
+    ranker: HistGradientBoostingClassifier, refiners: tuple,
+) -> list[tuple]:
+    detector = joblib.load(reference["detector"])
+    baseline_ranker = joblib.load(cache_dir / "reranker.joblib")
+    baseline_refiners = joblib.load(refiner_dir / "refiner.joblib")
+    saved = load_predictions(refiner_dir / "local_predictions.csv")
+    if [row.image_id for row in test_sample] != [row["image_id"] for row in saved]:
+        raise ValueError("The local test IDs must match the saved baseline.")
+
+    print(f"Scoring fixed square and expanded rectangular proposals on {len(test_sample)} local test photos.", flush=True)
+    predictions = []
+    for row, prior in zip(test_sample, saved, strict=True):
+        with Image.open(image_path(photos, row)) as photo:
+            windows = shortlist(photo, detector, reference["shortlist_limit"], reference["nms_iou"])
+            if not windows:
+                predictions.append((row.image_id, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0))
+                continue
+            square_vectors = ranking_features(windows, photo.size, reference["hog_grid"])
+            boxes = np.asarray([window.box for window in windows]) / (photo.width, photo.height, photo.width, photo.height)
+            rectangles, origins, ratios = rectangular_proposals(anchors_from_corners(boxes))
+            rect_vectors = rectangle_features(photo.convert("L"), rectangles, square_vectors[origins], ratios)
+        x, y, w, h = row.box
+        truth_box = np.asarray((x, y, x + w, y + h))
+        baseline_index = best_ranked_index(baseline_ranker, square_vectors)
+        baseline_boxes = refine_boxes(boxes, square_vectors, baseline_refiners)
+        baseline_iou = float(ious_for_boxes(baseline_boxes[baseline_index:baseline_index + 1], truth_box)[0])
+        if not np.isclose(baseline_iou, float(prior["refined_iou"]), atol=1e-12, rtol=1e-10):
+            raise ValueError(f"The fixed square detector does not match for photo {row.image_id}.")
+        vectors = np.concatenate((np.column_stack((square_vectors, np.ones(len(boxes), dtype=np.float32))), rect_vectors))
+        all_boxes = np.concatenate((boxes, rectangles))
+        aspects = np.r_[np.ones(len(boxes)), ratios]
+        chosen = best_ranked_index(ranker, vectors)
+        adjusted = refine_boxes(all_boxes, vectors, refiners)
+        raw_ious = ious_for_boxes(all_boxes, truth_box)
+        refined_ious = ious_for_boxes(adjusted, truth_box)
+        predictions.append((row.image_id, *adjusted[chosen], aspects[chosen], baseline_iou, refined_ious[chosen], raw_ious.max(), refined_ious.max()))
+    return predictions
+
+
+def write_results(
+    output_dir: Path, ranker: HistGradientBoostingClassifier, refiners: tuple, predictions: list[tuple], report: dict,
+) -> None:
+    report["local_test_photos"] = len(predictions)
+    report["rectangles_selected"] = int(np.count_nonzero([row[5] != 1.0 for row in predictions]))
+    for index, label in enumerate(("square_baseline", "expanded_model", "best_raw_candidate", "best_refined_candidate"), start=6):
+        overlaps = np.asarray([row[index] for row in predictions])
+        report[label] = {"mean_iou": float(overlaps.mean()), "fraction_iou_at_least_0_5": float((overlaps >= 0.5).mean())}
+        print(f"{label}: mean IoU {overlaps.mean():.4f}, share at IoU ≥ 0.5 {(overlaps >= 0.5).mean():.2%}")
+
+    serialized = json.dumps(report, indent=2) + "\n"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    joblib.dump({"ranker": ranker, "refiners": refiners}, output_dir / "model.joblib")
+    (output_dir / "metrics.json").write_text(serialized, encoding="utf-8")
+    with (output_dir / "local_predictions.csv").open("w", encoding="utf-8", newline="") as output:
+        writer = csv.writer(output)
+        writer.writerow(["image_id", "left", "top", "right", "bottom", "seed_aspect", "square_iou", "expanded_iou", "best_raw_iou", "best_refined_iou"])
+        writer.writerows(predictions)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
+    parser.add_argument("--cache-dir", type=Path, default=Path("artifacts/track_a_reranked_top50_nms50"))
+    parser.add_argument("--refiner-dir", type=Path, default=Path("artifacts/track_a_refined"))
+    parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_a_rectangles"))
+    parser.add_argument("--workers", type=int, default=6)
+    args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("The number of workers must be positive.")
+
+    reference = json.loads((args.cache_dir / "metrics.json").read_text(encoding="utf-8"))
+    seed = reference["seed"]
+    train, test = split_by_person(list(read_annotations(args.data_dir / "train.csv")), test_size=0.2, seed=seed)
+    training = Random(seed).sample(train, reference["train_photos"])
+    test_sample = Random(seed).sample(test, reference["local_test_photos"])
+    if {row.user_id for row in training} & {row.user_id for row in test_sample}:
+        raise ValueError("A training person appears in the local test sample.")
+    folds = person_fold_assignments(training, seed)
+    if np.bincount(folds).tolist() != reference["fold_scoring_photos"]:
+        raise ValueError("The person-grouped folds must match the cached run.")
+
+    with np.load(args.cache_dir / "training_candidates.npz") as cache:
+        square_features, square_ious = cache["features"], cache["ious"]
+    anchors, truth, counts = cached_box_geometry(square_features, square_ious, training, reference["shortlist_limit"])
+    ends = np.cumsum(counts)
+    starts = np.r_[0, ends[:-1]]
+    square_best = np.maximum.reduceat(square_ious, starts)
+    photos = args.data_dir / "photos/train"
+
+    print(f"Extracting rectangle HOG features around the cached boxes on {len(training):,} photos.", flush=True)
+    rect_features, rect_ious, rect_actual = [], [], []
+    rect_best = np.empty(len(training))
+    with parallel_config(backend="loky", inner_max_num_threads=1):
+        with Parallel(n_jobs=args.workers, return_as="generator") as parallel:
+            prepared = parallel(
+                delayed(training_rectangles)(photos, row, square_features[start:end], anchors[start:end], seed + index)
+                for index, (row, start, end) in enumerate(zip(training, starts, ends, strict=True))
+            )
+            for index, (features, ious, best) in enumerate(prepared):
+                rect_features.append(features)
+                rect_ious.append(ious)
+                rect_actual.append(np.repeat(truth[starts[index]:starts[index]+1], len(ious), axis=0))
+                rect_best[index] = best
+                if (index + 1) % 1000 == 0:
+                    print(f"  Processed {index + 1:,}/{len(training):,} photos.", flush=True)
+
+    validation = summarize_fold_coverage(folds, square_best, rect_best)
+
+    rectangles = np.concatenate(rect_features)
+    rectangle_ious = np.concatenate(rect_ious)
+    actual = np.concatenate((truth, np.concatenate(rect_actual)))
+    square = np.column_stack((square_features, np.ones(len(square_features), dtype=np.float32)))
+    features = np.concatenate((square, rectangles))
+    targets = np.concatenate((square_ious, rectangle_ious))
+    del square_features, square, rectangles, rect_features, rect_ious, rect_actual, truth, anchors
+    print(f"Fitting the ranking classifier on {len(targets):,} square and rectangular candidates.", flush=True)
+    ranker = HistGradientBoostingClassifier(max_iter=120, min_samples_leaf=40, early_stopping=False, random_state=seed)
+    ranker.fit(features, targets >= 0.5)
+    match = targets >= TRAIN_MIN_IOU
+    print(f"Fitting box corrections on {match.sum():,} overlapping candidates.", flush=True)
+    refiners = fit_refiners(features[match], correction_targets(features[match, -5:-1], actual[match]), seed)
+    del features, actual
+
+    predictions = evaluate_models(photos, test_sample, reference, args.cache_dir, args.refiner_dir, ranker, refiners)
+    report = {
+        "aspect_ratios": ASPECT_RATIOS,
+        "training_photos": len(training),
+        "training_candidates": len(targets),
+        "rectangular_training_candidates": int(rectangle_ious.size),
+        "fold_coverage": validation,
+    }
+    write_results(args.output_dir, ranker, refiners, predictions, report)
+
+
+if __name__ == "__main__":
+    main()

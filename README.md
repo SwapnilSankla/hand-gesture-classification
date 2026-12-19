@@ -269,6 +269,28 @@ The command reproduces the original rank-then-refine result and writes the paire
 
 The new regressor trained on 499,693 post-refinement IoU targets. Each target came from a refiner fit without that photo's fold. The new selection moved 15 photos above the threshold and 55 below it. The threshold classifier followed by refinement remains the strongest result on this split.
 
+#### Add tall and wide HOG proposals
+
+Around each cached square window, generate two rectangles with width-to-height ratios of 0.67 and 1.50. Preserve the center and area before clipping to the image. Compare square and expanded candidate coverage on the same person-grouped training folds. On those fold-held-out photos, compute HOG on each rectangular crop after resizing it to 64 × 64. The new model includes the seed window's SVM score and rank, the candidate geometry, and the aspect ratio.
+
+The training run keeps all square boxes and rectangular positives. It also includes up to 12 nearby negative rectangles and 12 sampled background rectangles per photo. Fit the IoU-threshold classifier and box refiner on the combined candidates. At test time, rank all available boxes and refine the selected one.
+
+```sh
+uv run --locked python -m hand_gesture_classification.rerank_track_a_rectangles
+```
+
+The runner keeps the original square detector fixed, verifies the saved square-pipeline predictions, and writes the comparison to `artifacts/track_a_rectangles/`.
+
+On the three person-grouped training folds, allowing rectangular boxes increased best-available mean IoU from 0.5549 to 0.5953 and candidate coverage from 72.11% to 77.73% at IoU ≥ 0.5.
+
+| Same 400 local test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Square shortlist, rank then refine | **0.3515** | **42.00% (168/400)** |
+| Square and rectangular shortlist, rank then refine | 0.3290 | 40.50% (162/400) |
+| Best available expanded refined box, selected using the annotation | 0.6629 | 85.00% (340/400) |
+
+The expanded model trained on 499,693 square candidates and 189,905 rectangular candidates. It increased the best available refined overlap, while the square pipeline remained the stronger end-to-end model on this split.
+
 ## Track B baseline
 
 ### 1. Prepare the data
