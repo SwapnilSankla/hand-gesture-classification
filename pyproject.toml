@@ -13,6 +13,8 @@ dependencies = [
     "pillow>=13.0.0",
     "scikit-image>=0.26.0",
     "scikit-learn>=1.10.0",
+    "scipy>=1.18.1",
+    "threadpoolctl>=3.8.0",
     "xgboost>=3.4.1",
 ]
 

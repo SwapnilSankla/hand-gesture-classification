@@ -21,6 +21,8 @@ dependencies = [
     { name = "pillow" },
     { name = "scikit-image" },
     { name = "scikit-learn" },
+    { name = "scipy" },
+    { name = "threadpoolctl" },
     { name = "xgboost" },
 ]
 
@@ -31,6 +33,8 @@ requires-dist = [
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "scikit-image", specifier = ">=0.26.0" },
     { name = "scikit-learn", specifier = ">=1.10.0" },
+    { name = "scipy", specifier = ">=1.18.1" },
+    { name = "threadpoolctl", specifier = ">=3.8.0" },
     { name = "xgboost", specifier = ">=3.4.1" },
 ]
 

@@ -26,14 +26,14 @@ BATCH_SIZE = 20
 
 def score_photos(
     rows: list[HandAnnotation], photos: Path, detector: LinearSVC, settings: dict,
-    rankers: tuple[BoxRanker, BoxRanker], refiners: tuple, colour: ContourSettings,
-) -> list[tuple[float, float, float]]:
+    rankers: tuple[BoxRanker, ...], refiners: tuple, colour: ContourSettings,
+) -> list[tuple[float, ...]]:
     scores = []
     for row in rows:
         with Image.open(image_path(photos, row)) as photo:
             windows = shortlist(photo, detector, settings["shortlist_limit"], settings["nms_iou"])
             if not windows:
-                scores.append((0.0, 0.0, 0.0))
+                scores.append((0.0,) * (len(rankers) + 1))
                 continue
             square = ranking_features(windows, photo.size, settings["hog_grid"])
             boxes = np.asarray([window.box for window in windows]) / (photo.width, photo.height, photo.width, photo.height)
@@ -41,8 +41,8 @@ def score_photos(
         adjusted = refine_boxes(all_boxes, vectors, refiners)
         x, y, w, h = row.box
         overlaps = ious_for_boxes(adjusted, np.asarray((x, y, x + w, y + h)))
-        first, second = (best_ranked_index(ranker, ranking_vectors) for ranker in rankers)
-        scores.append((float(overlaps[first]), float(overlaps[second]), float(overlaps.max())))
+        ranks = (float(overlaps[best_ranked_index(ranker, ranking_vectors)]) for ranker in rankers)
+        scores.append((*ranks, float(overlaps.max())))
     return scores
 
 

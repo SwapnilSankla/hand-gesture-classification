@@ -381,6 +381,18 @@ The comparison writes aggregate metrics and paired per-photo scores to `artifact
 
 Hard-negative weighting raised mean IoU by 0.0042 and the qualifying share by 0.35 percentage points. Of the 223 photos that changed sides of the threshold, 115 improved and 108 fell below it. The paired 95% bootstrap interval for the mean-IoU change was −0.0045 to +0.0129 when resampling users.
 
+#### Train Track A on the full training split
+
+Run the 2,000-photo comparison above to save its exact test manifest and the 10,000-photo model's scores. Then train and evaluate the same pipeline using all 65,656 photos from the person-disjoint training split.
+
+```sh
+uv run --locked python -m hand_gesture_classification.train_track_a_full
+```
+
+The runner saves HOG windows, mined negatives, candidate features, fitted models, and test predictions in `artifacts/track_a_full/`. Rerun the same command and output directory to resume from the saved batches and fitted stages. Use `--workers` to limit parallel feature extraction. The full output includes `model.joblib`, `predictions.csv`, and `metrics.json`.
+
+The full-data detector fits the same balanced, regularized squared-hinge objective as the smaller linear SVM using a streaming optimizer. Background windows use a deterministic random seed per photo so batches can be resumed independently. The reranker and refiner keep their existing features, labels, and settings. Feature batches live on disk. The reranker reads a disk-backed feature matrix and applies the fitted histogram bins in chunks.
+
 ## Track B baseline
 
 ### 1. Prepare the data
