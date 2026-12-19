@@ -67,16 +67,36 @@ def rectangle_training_indices(ious: np.ndarray, seed: int) -> np.ndarray:
     return np.concatenate((positives, near, np.asarray(background, dtype=np.intp)))
 
 
+def weighted_rectangle_samples(ious: np.ndarray, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Sample negative boxes by overlap band and preserve each band's total weight."""
+    rng = Random(seed)
+    positives = np.flatnonzero(ious >= 0.5)
+    indices = [positives]
+    weights = [np.ones(len(positives))]
+    for band in ((ious >= TRAIN_MIN_IOU) & (ious < 0.5), ious < TRAIN_MIN_IOU):
+        eligible = np.flatnonzero(band).tolist()
+        if eligible:
+            sampled = rng.sample(eligible, min(12, len(eligible)))
+            indices.append(np.asarray(sampled, dtype=np.intp))
+            weights.append(np.full(len(sampled), len(eligible) / len(sampled)))
+    return np.concatenate(indices), np.concatenate(weights)
+
+
 def training_rectangles(
     photos: Path, row: HandAnnotation, seed_features: np.ndarray, anchors: np.ndarray, seed: int,
-) -> tuple[np.ndarray, np.ndarray, float]:
+    weighted: bool = False,
+) -> tuple[np.ndarray, np.ndarray, float, np.ndarray]:
     boxes, origins, ratios = rectangular_proposals(anchors)
     x, y, w, h = row.box
     ious = ious_for_boxes(boxes, np.asarray((x, y, x + w, y + h)))
-    keep = rectangle_training_indices(ious, seed)
+    if weighted:
+        keep, weights = weighted_rectangle_samples(ious, seed)
+    else:
+        keep = rectangle_training_indices(ious, seed)
+        weights = np.ones(len(keep))
     with Image.open(image_path(photos, row)) as photo:
         features = rectangle_features(photo.convert("L"), boxes[keep], seed_features[origins[keep]], ratios[keep])
-    return features, ious[keep], float(ious.max())
+    return features, ious[keep], float(ious.max()), weights
 
 
 def load_predictions(path: Path) -> list[dict[str, str]]:
@@ -168,9 +188,14 @@ def main() -> None:
     parser.add_argument("--refiner-dir", type=Path, default=Path("artifacts/track_a_refined"))
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_a_rectangles"))
     parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--weighted-reference", type=Path, help="Use weighted sampling and keep this run's refiner fixed.")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("The number of workers must be positive.")
+    weighted = args.weighted_reference is not None
+    if weighted and args.weighted_reference.resolve() == args.output_dir.resolve():
+        parser.error("The weighted run needs a separate output directory from its reference.")
+    fixed_refiners = joblib.load(args.weighted_reference / "model.joblib")["refiners"] if weighted else None
 
     reference = json.loads((args.cache_dir / "metrics.json").read_text(encoding="utf-8"))
     seed = reference["seed"]
@@ -192,18 +217,21 @@ def main() -> None:
     photos = args.data_dir / "photos/train"
 
     print(f"Extracting rectangle HOG features around the cached boxes on {len(training):,} photos.", flush=True)
-    rect_features, rect_ious, rect_actual = [], [], []
+    rect_features, rect_ious, rect_actual, rect_weights = [], [], [], []
     rect_best = np.empty(len(training))
     with parallel_config(backend="loky", inner_max_num_threads=1):
         with Parallel(n_jobs=args.workers, return_as="generator") as parallel:
             prepared = parallel(
-                delayed(training_rectangles)(photos, row, square_features[start:end], anchors[start:end], seed + index)
+                delayed(training_rectangles)(photos, row, square_features[start:end], anchors[start:end], seed + index, weighted)
                 for index, (row, start, end) in enumerate(zip(training, starts, ends, strict=True))
             )
-            for index, (features, ious, best) in enumerate(prepared):
+            for index, (features, ious, best, weights) in enumerate(prepared):
                 rect_features.append(features)
                 rect_ious.append(ious)
-                rect_actual.append(np.repeat(truth[starts[index]:starts[index]+1], len(ious), axis=0))
+                if weighted:
+                    rect_weights.append(weights)
+                else:
+                    rect_actual.append(np.repeat(truth[starts[index]:starts[index]+1], len(ious), axis=0))
                 rect_best[index] = best
                 if (index + 1) % 1000 == 0:
                     print(f"  Processed {index + 1:,}/{len(training):,} photos.", flush=True)
@@ -212,17 +240,22 @@ def main() -> None:
 
     rectangles = np.concatenate(rect_features)
     rectangle_ious = np.concatenate(rect_ious)
-    actual = np.concatenate((truth, np.concatenate(rect_actual)))
+    actual = None if weighted else np.concatenate((truth, np.concatenate(rect_actual)))
     square = np.column_stack((square_features, np.ones(len(square_features), dtype=np.float32)))
     features = np.concatenate((square, rectangles))
     targets = np.concatenate((square_ious, rectangle_ious))
     del square_features, square, rectangles, rect_features, rect_ious, rect_actual, truth, anchors
     print(f"Fitting the ranking classifier on {len(targets):,} square and rectangular candidates.", flush=True)
     ranker = HistGradientBoostingClassifier(max_iter=120, min_samples_leaf=40, early_stopping=False, random_state=seed)
-    ranker.fit(features, targets >= 0.5)
-    match = targets >= TRAIN_MIN_IOU
-    print(f"Fitting box corrections on {match.sum():,} overlapping candidates.", flush=True)
-    refiners = fit_refiners(features[match], correction_targets(features[match, -5:-1], actual[match]), seed)
+    if weighted:
+        weights = np.concatenate(rect_weights)
+        ranker.fit(features, targets >= 0.5, sample_weight=np.concatenate((np.ones(len(square_ious)), weights)))
+        refiners = fixed_refiners
+    else:
+        ranker.fit(features, targets >= 0.5)
+        match = targets >= TRAIN_MIN_IOU
+        print(f"Fitting box corrections on {match.sum():,} overlapping candidates.", flush=True)
+        refiners = fit_refiners(features[match], correction_targets(features[match, -5:-1], actual[match]), seed)
     del features, actual
 
     predictions = evaluate_models(photos, test_sample, reference, args.cache_dir, args.refiner_dir, ranker, refiners)
@@ -233,6 +266,15 @@ def main() -> None:
         "rectangular_training_candidates": int(rectangle_ious.size),
         "fold_coverage": validation,
     }
+    if weighted:
+        previous = load_predictions(args.weighted_reference / "local_predictions.csv")
+        for row, old in zip(predictions, previous, strict=True):
+            if row[0] != old["image_id"] or not np.allclose(
+                row[-2:], [float(old["best_raw_iou"]), float(old["best_refined_iou"])], atol=1e-12, rtol=1e-10,
+            ):
+                raise ValueError("The weighted run must keep the reference candidate boxes and refiner fixed.")
+        report["fixed_refiner"] = str(args.weighted_reference / "model.joblib")
+        report["weighted_rectangle_positive_fraction"] = float(np.average(rectangle_ious >= 0.5, weights=weights))
     write_results(args.output_dir, ranker, refiners, predictions, report)
 
 

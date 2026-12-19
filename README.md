@@ -291,6 +291,18 @@ On the three person-grouped training folds, allowing rectangular boxes increased
 
 The expanded model trained on 499,693 square candidates and 189,905 rectangular candidates. It increased the best available refined overlap, while the square pipeline remained the stronger end-to-end model on this split.
 
+#### Match rectangle training weights to candidate frequency
+
+Keep the square detector, rectangle candidates, and fitted rectangle refiner. Retrain the ranking classifier with all positive rectangles and a uniform sample of up to 12 rectangles per photo in each negative IoU band. Give each sampled negative weight equal to the number of eligible rectangles in its band divided by the number sampled. Square boxes and positive rectangles have weight one.
+
+```sh
+uv run --locked python -m hand_gesture_classification.rerank_track_a_rectangles \
+  --weighted-reference artifacts/track_a_rectangles \
+  --output-dir artifacts/track_a_rectangles_weighted
+```
+
+The runner checks that the test IDs and the best available raw and refined IoUs match the saved rectangle run on every photo.
+
 ## Track B baseline
 
 ### 1. Prepare the data
