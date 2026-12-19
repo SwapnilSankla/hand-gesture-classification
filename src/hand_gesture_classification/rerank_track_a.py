@@ -46,8 +46,8 @@ class ScorePredictor(Protocol):
 type BoxRanker = HistGradientBoostingClassifier | ScorePredictor
 
 
-def shortlist(photo: Image.Image, detector: LinearSVC) -> list[ScoredWindow]:
-    return non_maximum_suppression(scan_windows(photo, detector), limit=SHORTLIST_SIZE)
+def shortlist(photo: Image.Image, detector: LinearSVC, size: int = SHORTLIST_SIZE) -> list[ScoredWindow]:
+    return non_maximum_suppression(scan_windows(photo, detector), limit=size)
 
 
 def ranking_features(
@@ -163,10 +163,11 @@ def fit_fold_detectors(
 
 
 def held_out_candidates(
-    photos: Path, row: HandAnnotation, detector: LinearSVC, hog_grid: int = 3
+    photos: Path, row: HandAnnotation, detector: LinearSVC, hog_grid: int = 3,
+    shortlist_size: int = SHORTLIST_SIZE,
 ) -> tuple[NDArray[np.float32], list[float]] | None:
     with Image.open(image_path(photos, row)) as photo:
-        windows = shortlist(photo, detector)
+        windows = shortlist(photo, detector, shortlist_size)
         if not windows:
             return None
         truth = annotated_box(row, photo.size)
@@ -184,10 +185,11 @@ class RankedPrediction:
 
 
 def score_photo(
-    photos: Path, row: HandAnnotation, detector: LinearSVC, ranker: BoxRanker, hog_grid: int = 3
+    photos: Path, row: HandAnnotation, detector: LinearSVC, ranker: BoxRanker, hog_grid: int = 3,
+    shortlist_size: int = SHORTLIST_SIZE,
 ) -> RankedPrediction:
     with Image.open(image_path(photos, row)) as photo:
-        windows = shortlist(photo, detector)
+        windows = shortlist(photo, detector, shortlist_size)
         if not windows:
             return RankedPrediction(row.image_id, (0.0, 0.0, 0.0, 0.0), 0.0, 0.0, 0.0, 0)
         features = ranking_features(windows, photo.size, hog_grid)
@@ -212,9 +214,12 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--objective", choices=("iou", "iou-at-least-half"), default="iou")
     parser.add_argument("--hog-grid", type=int, choices=(3, BLOCKS_PER_WINDOW), default=3)
+    parser.add_argument("--shortlist-size", type=int, default=SHORTLIST_SIZE)
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("The number of workers must be positive.")
+    if args.shortlist_size < 1:
+        parser.error("The shortlist size must be positive.")
 
     seed = 42
     rng = Random(seed)
@@ -241,10 +246,10 @@ def main() -> None:
     arrays, target_ious = [], []
     with parallel_config(backend="loky", inner_max_num_threads=1):
         fold_detectors = fit_fold_detectors(photos, sample, held_out, rng, seed, args.workers)
-        print("Generating top-20 candidates for held-out people within the training sample.", flush=True)
+        print(f"Generating top-{args.shortlist_size} candidates for held-out people within the training sample.", flush=True)
         with Parallel(n_jobs=args.workers, return_as="generator") as parallel:
             photo_results = parallel(
-                delayed(held_out_candidates)(photos, row, fold_detectors[fold], args.hog_grid)
+                delayed(held_out_candidates)(photos, row, fold_detectors[fold], args.hog_grid, args.shortlist_size)
                 for row, fold in zip(sample, held_out, strict=True)
             )
             for index, result in enumerate(photo_results, start=1):
@@ -269,7 +274,7 @@ def main() -> None:
     ranker.fit(training_features, usable if classify else ious)
 
     print(f"Scoring {len(test_sample):,} local test photos.", flush=True)
-    results = [score_photo(photos, row, detector, ranker, args.hog_grid) for row in test_sample]
+    results = [score_photo(photos, row, detector, ranker, args.hog_grid, args.shortlist_size) for row in test_sample]
     comparisons = {
         "original": [row.original_iou for row in results],
         "reranked": [row.reranked_iou for row in results],
@@ -287,7 +292,7 @@ def main() -> None:
         "reranker_training_candidates": len(target_ious),
         "reranker_training_candidates_at_iou_0_5": int(np.count_nonzero(usable)),
         "reranker_training_photos_with_candidates": len(arrays),
-        "shortlist_limit": SHORTLIST_SIZE,
+        "shortlist_limit": args.shortlist_size,
         "local_test_photos": len(results),
         "missed_detections": sum(row.candidate_count == 0 for row in results),
         "detector": str(args.detector),

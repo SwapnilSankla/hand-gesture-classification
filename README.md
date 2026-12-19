@@ -193,6 +193,16 @@ The runner writes the native XGBoost model, metrics, and local predictions under
 
 The pairwise ranker reused all 199,950 fold-held-out candidate rows across 10,000 photo groups. The 7 × 7 pointwise classifier retained the highest mean IoU.
 
+#### Expand the HOG shortlist to 50 boxes
+
+Retrain the 7 × 7 gradient-boosted classifier with up to 50 boxes per training photo. Use the same person-grouped folds, 448 features, detector, and IoU ≥ 0.5 labels. The top 20 boxes remain a prefix of each expanded shortlist.
+
+```sh
+uv run --locked python -m hand_gesture_classification.rerank_track_a \
+  --objective iou-at-least-half --hog-grid 7 --shortlist-size 50 \
+  --output-dir artifacts/track_a_reranked_top50
+```
+
 ## Track B baseline
 
 ### 1. Prepare the data
