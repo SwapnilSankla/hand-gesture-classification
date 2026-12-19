@@ -59,9 +59,12 @@ def segmented_mask(photo: Image.Image, settings: ContourSettings) -> np.ndarray:
 
 def contour_candidates(photo: Image.Image, settings: ContourSettings = ContourSettings()) -> list[ContourCandidate]:
     """Extract candidate boxes in the original photo's pixel coordinates."""
-    mask = segmented_mask(photo, settings)
+    return contours_from_mask(segmented_mask(photo, settings), photo.size, settings)
+
+
+def contours_from_mask(mask: np.ndarray, image_size: tuple[int, int], settings: ContourSettings) -> list[ContourCandidate]:
     height, width = mask.shape
-    scale_x, scale_y = photo.width / width, photo.height / height
+    scale_x, scale_y = image_size[0] / width, image_size[1] / height
 
     candidates = []
     for region in regionprops(label(mask, connectivity=2)):
@@ -93,3 +96,36 @@ def contour_candidates(photo: Image.Image, settings: ContourSettings = ContourSe
         )
         candidates.append(ContourCandidate(box, features))
     return candidates
+
+
+def candidate_colour_cues(photo: Image.Image, boxes: np.ndarray, settings: ContourSettings) -> np.ndarray:
+    """Measure mask fill in each box and its surrounding band, plus best contour IoU."""
+    mask = segmented_mask(photo, settings)
+    height, width = mask.shape
+    scale = np.asarray((width, height, width, height))
+    integral = np.pad(mask.cumsum(axis=0).cumsum(axis=1), ((1, 0), (1, 0)))
+
+    def mask_counts(regions: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        pixels = np.clip(regions, 0, 1) * scale
+        left, top = np.floor(pixels[:, :2]).astype(np.intp).T
+        right, bottom = np.ceil(pixels[:, 2:]).astype(np.intp).T
+        count = integral[bottom, right] - integral[top, right] - integral[bottom, left] + integral[top, left]
+        return count, (right - left) * (bottom - top)
+
+    inside, area = mask_counts(boxes)
+    margin = (boxes[:, 2:] - boxes[:, :2]) * 0.20
+    outer, outer_area = mask_counts(np.hstack((boxes[:, :2] - margin, boxes[:, 2:] + margin)))
+    inner_fill = np.divide(inside, area, out=np.zeros(len(boxes)), where=area > 0)
+    ring_area = outer_area - area
+    ring_fill = np.divide(outer - inside, ring_area, out=np.zeros(len(boxes)), where=ring_area > 0)
+
+    contour_overlap = np.zeros(len(boxes))
+    candidates = contours_from_mask(mask, photo.size, settings)
+    for candidate in candidates:
+        contour = np.asarray(candidate.box) / (*photo.size, *photo.size)
+        lo = np.maximum(boxes[:, :2], contour[:2])
+        hi = np.minimum(boxes[:, 2:], contour[2:])
+        intersection = np.maximum(hi - lo, 0).prod(axis=1)
+        union = (boxes[:, 2:] - boxes[:, :2]).prod(axis=1) + np.prod(contour[2:] - contour[:2]) - intersection
+        contour_overlap = np.maximum(contour_overlap, intersection / union)
+    return np.column_stack((inner_fill, ring_fill, contour_overlap)).astype(np.float32)

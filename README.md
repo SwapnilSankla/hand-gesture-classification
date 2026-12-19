@@ -329,6 +329,16 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a_rectangles 
 
 The four-threshold model reused the original 0.50 classifier and refiner. The training candidate counts, fold coverage, weight-adjusted positive rate, and local test candidate coverage matched the weighted single-threshold run.
 
+#### Add colour and contour cues to the weighted classifier
+
+Use the tuned YCbCr mask to add three ranking features for each existing box. Measure the mask fraction inside the box, the fraction in a band that extends 20% beyond each side, and the maximum IoU with a contour box. Keep the weighted sample, detector, candidate boxes, person-grouped folds, and IoU ≥ 0.5 labels. The saved refiner still receives the original 449 features.
+
+```sh
+uv run --locked python -m hand_gesture_classification.rerank_track_a_rectangles \
+  --colour-reference artifacts/track_a_rectangles_weighted \
+  --output-dir artifacts/track_a_rectangles_colour
+```
+
 ## Track B baseline
 
 ### 1. Prepare the data

@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+from dataclasses import asdict
 from pathlib import Path
 from random import Random
 
@@ -12,6 +13,7 @@ from joblib import Parallel, delayed, parallel_config
 from PIL import Image
 from sklearn.ensemble import HistGradientBoostingClassifier
 
+from .color_contours import ContourSettings, candidate_colour_cues
 from .data import HandAnnotation, normalized_box_to_pixels, read_annotations, split_by_person
 from .detection import crop_detection_window, hog_blocks
 from .refine_track_a_boxes import (
@@ -85,8 +87,8 @@ def weighted_rectangle_samples(ious: np.ndarray, seed: int) -> tuple[np.ndarray,
 
 def training_rectangles(
     photos: Path, row: HandAnnotation, seed_features: np.ndarray, anchors: np.ndarray, seed: int,
-    weighted: bool = False,
-) -> tuple[np.ndarray, np.ndarray, float, np.ndarray]:
+    weighted: bool = False, colour: ContourSettings | None = None,
+) -> tuple[np.ndarray, np.ndarray, float, np.ndarray, np.ndarray | None]:
     boxes, origins, ratios = rectangular_proposals(anchors)
     x, y, w, h = row.box
     ious = ious_for_boxes(boxes, np.asarray((x, y, x + w, y + h)))
@@ -97,7 +99,12 @@ def training_rectangles(
         weights = np.ones(len(keep))
     with Image.open(image_path(photos, row)) as photo:
         features = rectangle_features(photo.convert("L"), boxes[keep], seed_features[origins[keep]], ratios[keep])
-    return features, ious[keep], float(ious.max()), weights
+        square_cues = None
+        if colour is not None:
+            cues = candidate_colour_cues(photo, np.concatenate((anchor_corners(anchors), boxes[keep])), colour)
+            square_cues, rect_cues = np.split(cues, [len(anchors)])
+            features = np.column_stack((features, rect_cues))
+    return features, ious[keep], float(ious.max()), weights, square_cues
 
 
 def load_predictions(path: Path) -> list[dict[str, str]]:
@@ -123,7 +130,7 @@ def summarize_fold_coverage(folds: np.ndarray, square_best: np.ndarray, rect_bes
 
 def evaluate_models(
     photos: Path, test_sample: list[HandAnnotation], reference: dict, cache_dir: Path, refiner_dir: Path,
-    ranker: BoxRanker, refiners: tuple,
+    ranker: BoxRanker, refiners: tuple, colour: ContourSettings | None = None,
 ) -> list[tuple]:
     detector = joblib.load(reference["detector"])
     baseline_ranker = joblib.load(cache_dir / "reranker.joblib")
@@ -144,6 +151,8 @@ def evaluate_models(
             boxes = np.asarray([window.box for window in windows]) / (photo.width, photo.height, photo.width, photo.height)
             rectangles, origins, ratios = rectangular_proposals(anchors_from_corners(boxes))
             rect_vectors = rectangle_features(photo.convert("L"), rectangles, square_vectors[origins], ratios)
+            all_boxes = np.concatenate((boxes, rectangles))
+            cues = candidate_colour_cues(photo, all_boxes, colour) if colour is not None else None
         x, y, w, h = row.box
         truth_box = np.asarray((x, y, x + w, y + h))
         baseline_index = best_ranked_index(baseline_ranker, square_vectors)
@@ -152,9 +161,9 @@ def evaluate_models(
         if not np.isclose(baseline_iou, float(prior["refined_iou"]), atol=1e-12, rtol=1e-10):
             raise ValueError(f"The fixed square detector does not match for photo {row.image_id}.")
         vectors = np.concatenate((np.column_stack((square_vectors, np.ones(len(boxes), dtype=np.float32))), rect_vectors))
-        all_boxes = np.concatenate((boxes, rectangles))
         aspects = np.r_[np.ones(len(boxes)), ratios]
-        chosen = best_ranked_index(ranker, vectors)
+        ranking_vectors = np.column_stack((vectors, cues)) if cues is not None else vectors
+        chosen = best_ranked_index(ranker, ranking_vectors)
         adjusted = refine_boxes(all_boxes, vectors, refiners)
         raw_ious = ious_for_boxes(all_boxes, truth_box)
         refined_ious = ious_for_boxes(adjusted, truth_box)
@@ -192,14 +201,19 @@ def main() -> None:
     references = parser.add_mutually_exclusive_group()
     references.add_argument("--weighted-reference", type=Path, help="Use weighted sampling and keep this run's refiner fixed.")
     references.add_argument("--ordinal-reference", type=Path, help="Keep a weighted run's refiner and 0.50 classifier fixed.")
+    references.add_argument("--colour-reference", type=Path, help="Add colour cues to a weighted run with its refiner fixed.")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("The number of workers must be positive.")
-    weighted_reference = args.ordinal_reference or args.weighted_reference
+    weighted_reference = args.colour_reference or args.ordinal_reference or args.weighted_reference
     weighted = weighted_reference is not None
     if weighted and weighted_reference.resolve() == args.output_dir.resolve():
         parser.error("The weighted run needs a separate output directory from its reference.")
     fixed_models = joblib.load(weighted_reference / "model.joblib") if weighted else None
+    colour = None
+    if args.colour_reference:
+        selected = json.loads(Path("artifacts/track_a_contour_stages/metrics.json").read_text(encoding="utf-8"))
+        colour = ContourSettings(**selected["selected_settings"])
 
     reference = json.loads((args.cache_dir / "metrics.json").read_text(encoding="utf-8"))
     seed = reference["seed"]
@@ -222,20 +236,23 @@ def main() -> None:
 
     print(f"Extracting rectangle HOG features around the cached boxes on {len(training):,} photos.", flush=True)
     rect_features, rect_ious, rect_actual, rect_weights = [], [], [], []
+    square_colour = []
     rect_best = np.empty(len(training))
     with parallel_config(backend="loky", inner_max_num_threads=1):
         with Parallel(n_jobs=args.workers, return_as="generator") as parallel:
             prepared = parallel(
-                delayed(training_rectangles)(photos, row, square_features[start:end], anchors[start:end], seed + index, weighted)
+                delayed(training_rectangles)(photos, row, square_features[start:end], anchors[start:end], seed + index, weighted, colour)
                 for index, (row, start, end) in enumerate(zip(training, starts, ends, strict=True))
             )
-            for index, (features, ious, best, weights) in enumerate(prepared):
+            for index, (features, ious, best, weights, square_cues) in enumerate(prepared):
                 rect_features.append(features)
                 rect_ious.append(ious)
                 if weighted:
                     rect_weights.append(weights)
                 else:
                     rect_actual.append(np.repeat(truth[starts[index]:starts[index]+1], len(ious), axis=0))
+                if square_cues is not None:
+                    square_colour.append(square_cues)
                 rect_best[index] = best
                 if (index + 1) % 1000 == 0:
                     print(f"  Processed {index + 1:,}/{len(training):,} photos.", flush=True)
@@ -246,6 +263,8 @@ def main() -> None:
     rectangle_ious = np.concatenate(rect_ious)
     actual = None if weighted else np.concatenate((truth, np.concatenate(rect_actual)))
     square = np.column_stack((square_features, np.ones(len(square_features), dtype=np.float32)))
+    if colour is not None:
+        square = np.column_stack((square, np.concatenate(square_colour)))
     features = np.concatenate((square, rectangles))
     targets = np.concatenate((square_ious, rectangle_ious))
     del square_features, square, rectangles, rect_features, rect_ious, rect_actual, truth, anchors
@@ -277,7 +296,7 @@ def main() -> None:
         refiners = fit_refiners(features[match], correction_targets(features[match, -5:-1], actual[match]), seed)
     del features, actual
 
-    predictions = evaluate_models(photos, test_sample, reference, args.cache_dir, args.refiner_dir, ranker, refiners)
+    predictions = evaluate_models(photos, test_sample, reference, args.cache_dir, args.refiner_dir, ranker, refiners, colour)
     report = {
         "aspect_ratios": ASPECT_RATIOS,
         "training_photos": len(training),
@@ -294,12 +313,16 @@ def main() -> None:
                 raise ValueError("The weighted run must keep the reference candidate boxes and refiner fixed.")
         report["fixed_refiner"] = str(weighted_reference / "model.joblib")
         report["weighted_rectangle_positive_fraction"] = float(np.average(rectangle_ious >= 0.5, weights=weights))
-    if args.ordinal_reference:
+    if args.ordinal_reference or args.colour_reference:
         original = json.loads((weighted_reference / "metrics.json").read_text(encoding="utf-8"))
         for field in ("training_candidates", "rectangular_training_candidates", "fold_coverage", "weighted_rectangle_positive_fraction"):
             if report[field] != original[field]:
-                raise ValueError(f"The multi-threshold run must reuse the weighted training set. Mismatch: {field}.")
+                raise ValueError(f"The run must reuse the weighted training set. Mismatch: {field}.")
+    if args.ordinal_reference:
         report["iou_thresholds"] = IOU_THRESHOLDS
+    if colour is not None:
+        report["colour_settings"] = asdict(colour)
+        report["colour_features"] = ["mask_fill", "surrounding_mask_fill", "best_contour_iou"]
     write_results(args.output_dir, ranker, refiners, predictions, report)
 
 
