@@ -303,6 +303,14 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a_rectangles 
 
 The runner checks that the test IDs and the best available raw and refined IoUs match the saved rectangle run on every photo.
 
+| Same 400 local test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Square pipeline | **0.3515** | 42.00% (168/400) |
+| Unweighted rectangle pipeline | 0.3290 | 40.50% (162/400) |
+| Weighted rectangle pipeline, same refiner | 0.3507 | **44.00% (176/400)** |
+
+The weighted rectangle positive rate was 1.68%, matching the full rectangle candidate pool. The reranker chose rectangles on 234 of 400 photos, compared with 386 for the original rectangle model. The two rectangle runs had identical candidate coverage and identical saved refiner parameters.
+
 ## Track B baseline
 
 ### 1. Prepare the data
