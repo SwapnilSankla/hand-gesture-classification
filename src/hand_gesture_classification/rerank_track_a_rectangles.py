@@ -170,6 +170,21 @@ def summarize_fold_coverage(folds: np.ndarray, square_best: np.ndarray, rect_bes
     return validation
 
 
+def expanded_candidates(
+    photo: Image.Image, boxes: np.ndarray, square_vectors: np.ndarray, colour: ContourSettings | None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    rectangles, origins, ratios = rectangular_proposals(anchors_from_corners(boxes))
+    rect_vectors = rectangle_features(photo.convert("L"), rectangles, square_vectors[origins], ratios)
+    all_boxes = np.concatenate((boxes, rectangles))
+    vectors = np.concatenate((
+        np.column_stack((square_vectors, np.ones(len(boxes), dtype=np.float32))), rect_vectors,
+    ))
+    ranking_vectors = vectors
+    if colour is not None:
+        ranking_vectors = np.column_stack((vectors, candidate_colour_cues(photo, all_boxes, colour)))
+    return all_boxes, vectors, ranking_vectors, np.r_[np.ones(len(boxes)), ratios]
+
+
 def evaluate_models(
     photos: Path, test_sample: list[HandAnnotation], reference: dict, cache_dir: Path, refiner_dir: Path,
     ranker: BoxRanker, refiners: tuple, colour: ContourSettings | None = None,
@@ -191,10 +206,7 @@ def evaluate_models(
                 continue
             square_vectors = ranking_features(windows, photo.size, reference["hog_grid"])
             boxes = np.asarray([window.box for window in windows]) / (photo.width, photo.height, photo.width, photo.height)
-            rectangles, origins, ratios = rectangular_proposals(anchors_from_corners(boxes))
-            rect_vectors = rectangle_features(photo.convert("L"), rectangles, square_vectors[origins], ratios)
-            all_boxes = np.concatenate((boxes, rectangles))
-            cues = candidate_colour_cues(photo, all_boxes, colour) if colour is not None else None
+            all_boxes, vectors, ranking_vectors, aspects = expanded_candidates(photo, boxes, square_vectors, colour)
         x, y, w, h = row.box
         truth_box = np.asarray((x, y, x + w, y + h))
         baseline_index = best_ranked_index(baseline_ranker, square_vectors)
@@ -202,9 +214,6 @@ def evaluate_models(
         baseline_iou = float(ious_for_boxes(baseline_boxes[baseline_index:baseline_index + 1], truth_box)[0])
         if not np.isclose(baseline_iou, float(prior["refined_iou"]), atol=1e-12, rtol=1e-10):
             raise ValueError(f"The fixed square detector does not match for photo {row.image_id}.")
-        vectors = np.concatenate((np.column_stack((square_vectors, np.ones(len(boxes), dtype=np.float32))), rect_vectors))
-        aspects = np.r_[np.ones(len(boxes)), ratios]
-        ranking_vectors = np.column_stack((vectors, cues)) if cues is not None else vectors
         chosen = best_ranked_index(ranker, ranking_vectors)
         adjusted = refine_boxes(all_boxes, vectors, refiners)
         raw_ious = ious_for_boxes(all_boxes, truth_box)

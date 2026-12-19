@@ -364,6 +364,23 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a_rectangles 
 
 The three folds flagged 1,097, 1,089, and 1,106 candidates. On the local test set, 34 photos moved above the IoU threshold and 15 moved below it. The paired 95% bootstrap interval resampling people was −0.0114 to +0.0320 for the mean-IoU change. The refiner and per-photo candidate coverage matched the colour-cue run.
 
+#### Compare both saved rerankers on 2,000 fresh test photos
+
+Exclude everyone who appeared in the original 400-photo test from the existing person-disjoint local test split. Use seed 42 to draw 2,000 photos from the remaining pool. Score both saved rerankers on the same candidate boxes, colour cues, and box refiner.
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_rerankers
+```
+
+The comparison writes aggregate metrics and paired per-photo scores to `artifacts/track_a_reranker_comparison_2000/`.
+
+| Same 2,000 local test photos from 1,109 users | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Colour and contour cues | 0.4267 | 52.70% (1,054/2,000) |
+| Colour and contour cues with hard-negative weights | **0.4309** | **53.05% (1,061/2,000)** |
+
+Hard-negative weighting raised mean IoU by 0.0042 and the qualifying share by 0.35 percentage points. Of the 223 photos that changed sides of the threshold, 115 improved and 108 fell below it. The paired 95% bootstrap interval for the mean-IoU change was −0.0045 to +0.0129 when resampling users.
+
 ## Track B baseline
 
 ### 1. Prepare the data
