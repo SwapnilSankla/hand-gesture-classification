@@ -321,6 +321,14 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a_rectangles 
   --output-dir artifacts/track_a_rectangles_ordinal
 ```
 
+| Same 400 local test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Square pipeline | **0.3515** | 42.00% (168/400) |
+| Weighted rectangle pipeline, IoU ≥ 0.50 classifier | 0.3507 | **44.00% (176/400)** |
+| Weighted rectangle pipeline, four thresholds | 0.3064 | 36.00% (144/400) |
+
+The four-threshold model reused the original 0.50 classifier and refiner. The training candidate counts, fold coverage, weight-adjusted positive rate, and local test candidate coverage matched the weighted single-threshold run.
+
 ## Track B baseline
 
 ### 1. Prepare the data
