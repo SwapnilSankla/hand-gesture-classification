@@ -43,21 +43,26 @@ def shortlist(photo: Image.Image, detector: LinearSVC) -> list[ScoredWindow]:
     return non_maximum_suppression(scan_windows(photo, detector), limit=SHORTLIST_SIZE)
 
 
-def ranking_features(windows: list[ScoredWindow], size: tuple[int, int]) -> NDArray[np.float32]:
-    """Combine pooled HOG, the SVM margin, and normalized box geometry."""
+def ranking_features(
+    windows: list[ScoredWindow], size: tuple[int, int], hog_grid: int = 3
+) -> NDArray[np.float32]:
+    """Combine spatial HOG, the SVM margin, and normalized box geometry."""
     width, height = size
     vectors = []
-    # Average the orientation histograms within nine spatial regions of the window.
+    # The 3 × 3 representation pools across nearby blocks.
     cell_bounds = (0, 2, 5, BLOCKS_PER_WINDOW)
     intervals = list(zip(cell_bounds[:-1], cell_bounds[1:], strict=True))
     for rank, window in enumerate(windows):
         left, top, right, bottom = window.box
         blocks = window.features.reshape(BLOCKS_PER_WINDOW, BLOCKS_PER_WINDOW, 2, 2, 9)
         orientations = blocks.mean(axis=(2, 3))
-        pooled = [
-            orientations[y0:y1, x0:x1].mean(axis=(0, 1))
-            for y0, y1 in intervals for x0, x1 in intervals
-        ]
+        if hog_grid == 3:
+            spatial_hog = np.concatenate([
+                orientations[y0:y1, x0:x1].mean(axis=(0, 1))
+                for y0, y1 in intervals for x0, x1 in intervals
+            ])
+        else:
+            spatial_hog = orientations.ravel()
         scalars = np.asarray((
             window.score,
             windows[0].score - window.score,
@@ -67,7 +72,7 @@ def ranking_features(windows: list[ScoredWindow], size: tuple[int, int]) -> NDAr
             (right - left) / width,
             (bottom - top) / height,
         ), dtype=np.float32)
-        vectors.append(np.concatenate((*pooled, scalars)))
+        vectors.append(np.concatenate((spatial_hog, scalars)))
     return np.stack(vectors)
 
 
@@ -151,14 +156,14 @@ def fit_fold_detectors(
 
 
 def held_out_candidates(
-    photos: Path, row: HandAnnotation, detector: LinearSVC
+    photos: Path, row: HandAnnotation, detector: LinearSVC, hog_grid: int = 3
 ) -> tuple[NDArray[np.float32], list[float]] | None:
     with Image.open(image_path(photos, row)) as photo:
         windows = shortlist(photo, detector)
         if not windows:
             return None
         truth = annotated_box(row, photo.size)
-        return ranking_features(windows, photo.size), [box_iou(window.box, truth) for window in windows]
+        return ranking_features(windows, photo.size, hog_grid), [box_iou(window.box, truth) for window in windows]
 
 
 @dataclass(frozen=True)
@@ -172,13 +177,13 @@ class RankedPrediction:
 
 
 def score_photo(
-    photos: Path, row: HandAnnotation, detector: LinearSVC, ranker: BoxRanker
+    photos: Path, row: HandAnnotation, detector: LinearSVC, ranker: BoxRanker, hog_grid: int = 3
 ) -> RankedPrediction:
     with Image.open(image_path(photos, row)) as photo:
         windows = shortlist(photo, detector)
         if not windows:
             return RankedPrediction(row.image_id, (0.0, 0.0, 0.0, 0.0), 0.0, 0.0, 0.0, 0)
-        features = ranking_features(windows, photo.size)
+        features = ranking_features(windows, photo.size, hog_grid)
         if isinstance(ranker, HistGradientBoostingClassifier):
             scores = ranker.predict_proba(features)[:, 1]
         else:
@@ -199,6 +204,7 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_a_reranked"))
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--objective", choices=("iou", "iou-at-least-half"), default="iou")
+    parser.add_argument("--hog-grid", type=int, choices=(3, BLOCKS_PER_WINDOW), default=3)
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("The number of workers must be positive.")
@@ -231,7 +237,7 @@ def main() -> None:
         print("Generating top-20 candidates for held-out people within the training sample.", flush=True)
         with Parallel(n_jobs=args.workers, return_as="generator") as parallel:
             photo_results = parallel(
-                delayed(held_out_candidates)(photos, row, fold_detectors[fold])
+                delayed(held_out_candidates)(photos, row, fold_detectors[fold], args.hog_grid)
                 for row, fold in zip(sample, held_out, strict=True)
             )
             for index, result in enumerate(photo_results, start=1):
@@ -256,7 +262,7 @@ def main() -> None:
     ranker.fit(training_features, usable if classify else ious)
 
     print(f"Scoring {len(test_sample):,} local test photos.", flush=True)
-    results = [score_photo(photos, row, detector, ranker) for row in test_sample]
+    results = [score_photo(photos, row, detector, ranker, args.hog_grid) for row in test_sample]
     comparisons = {
         "original": [row.original_iou for row in results],
         "reranked": [row.reranked_iou for row in results],
@@ -269,6 +275,8 @@ def main() -> None:
         "folds": len(fold_detectors),
         "fold_scoring_photos": np.bincount(held_out).tolist(),
         "objective": args.objective,
+        "hog_grid": args.hog_grid,
+        "ranking_features": training_features.shape[1],
         "reranker_training_candidates": len(target_ious),
         "reranker_training_candidates_at_iou_0_5": int(np.count_nonzero(usable)),
         "reranker_training_photos_with_candidates": len(arrays),

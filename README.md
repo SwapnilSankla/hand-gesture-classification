@@ -130,6 +130,16 @@ The runner saves the fold-held-out features and annotated IoUs in `training_cand
 
 Both runs used 199,950 candidates generated from the same person-grouped folds. Of those, 5,251 qualified as positives for the classifier. On the local test split, the classifier moved 27 photos above the 0.5 IoU threshold and 13 below it. The same top-20 shortlist contained a qualifying box on 197 photos.
 
+#### Finer spatial HOG for the threshold classifier
+
+Keep all 49 HOG block locations in a 7 × 7 grid, with nine orientations at each location. This supplies 441 HOG values and the same seven SVM and box-geometry values as the 88-feature classifier. Use the same top-20 shortlist, person-grouped folds, and IoU threshold labels.
+
+```sh
+uv run --locked python -m hand_gesture_classification.rerank_track_a \
+  --objective iou-at-least-half --hog-grid 7 \
+  --output-dir artifacts/track_a_reranked_fine_hog
+```
+
 ## Track B baseline
 
 ### 1. Prepare the data
