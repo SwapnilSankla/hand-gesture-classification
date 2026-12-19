@@ -393,6 +393,13 @@ The runner saves HOG windows, mined negatives, candidate features, fitted models
 
 The full-data detector fits the same balanced, regularized squared-hinge objective as the smaller linear SVM using a streaming optimizer. Background windows use a deterministic random seed per photo so batches can be resumed independently. The reranker and refiner keep their existing features, labels, and settings. Feature batches live on disk. The reranker reads a disk-backed feature matrix and applies the fitted histogram bins in chunks.
 
+| Training photos | Mean IoU on the same 2,000 test photos | Share at IoU ≥ 0.5 |
+| ---: | ---: | ---: |
+| 10,000 | 0.4309 | 53.05% (1,061/2,000) |
+| 65,656 | **0.4434** | **55.15% (1,103/2,000)** |
+
+The full-data run completed on the Mac CPU. Mean IoU rose by 0.0125, with a paired 95% bootstrap interval of +0.0022 to +0.0227 when resampling test users. The share at IoU ≥ 0.5 rose by 2.10 percentage points. Of the 332 photos that switched sides of the threshold, 187 moved above it and 145 fell below it.
+
 ## Track B baseline
 
 ### 1. Prepare the data
