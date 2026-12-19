@@ -11,22 +11,7 @@ import numpy as np
 from xgboost import XGBRanker
 
 from .data import read_annotations, split_by_person
-from .rerank_track_a import SHORTLIST_SIZE, score_photo
-
-
-def shortlist_sizes(positions: np.ndarray) -> np.ndarray:
-    """Recover photo groups from the saved zero-based SVM rank of each box."""
-    starts = np.flatnonzero(positions == 0)
-    if not starts.size or starts[0] != 0:
-        raise ValueError("The candidate cache must start with a rank-zero box.")
-    ends = np.r_[starts[1:], positions.size]
-    sizes = ends - starts
-    if np.any(sizes > SHORTLIST_SIZE) or any(
-        not np.array_equal(positions[start:end], np.arange(end - start))
-        for start, end in zip(starts, ends, strict=True)
-    ):
-        raise ValueError("The cached boxes must contain complete shortlists in SVM rank order.")
-    return sizes
+from .rerank_track_a import SHORTLIST_SIZE, score_photo, shortlist_sizes
 
 
 def main() -> None:

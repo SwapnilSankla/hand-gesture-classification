@@ -47,6 +47,29 @@ class ScorePredictor(Protocol):
 type BoxRanker = HistGradientBoostingClassifier | ScorePredictor
 
 
+def shortlist_sizes(positions: np.ndarray, limit: int = SHORTLIST_SIZE) -> np.ndarray:
+    """Recover photo groups from each cached box's zero-based SVM rank."""
+    starts = np.flatnonzero(positions == 0)
+    if not starts.size or starts[0] != 0:
+        raise ValueError("The candidate cache must start with a rank-zero box.")
+    ends = np.r_[starts[1:], positions.size]
+    sizes = ends - starts
+    if np.any(sizes > limit) or any(
+        not np.array_equal(positions[start:end], np.arange(end - start))
+        for start, end in zip(starts, ends, strict=True)
+    ):
+        raise ValueError("The cached boxes must contain complete shortlists in SVM rank order.")
+    return sizes
+
+
+def best_ranked_index(ranker: BoxRanker, features: np.ndarray) -> int:
+    if isinstance(ranker, HistGradientBoostingClassifier):
+        scores = ranker.predict_proba(features)[:, 1]
+    else:
+        scores = ranker.predict(features)
+    return int(scores.argmax())
+
+
 def shortlist(
     photo: Image.Image, detector: LinearSVC, size: int = SHORTLIST_SIZE, nms_iou: float = DEFAULT_NMS_IOU,
 ) -> list[ScoredWindow]:
@@ -207,12 +230,7 @@ def score_photo(
         windows = shortlist(photo, detector, shortlist_size, nms_iou)
         if not windows:
             return RankedPrediction(row.image_id, (0.0, 0.0, 0.0, 0.0), 0.0, 0.0, 0.0, 0)
-        features = ranking_features(windows, photo.size, hog_grid)
-        if isinstance(ranker, HistGradientBoostingClassifier):
-            scores = ranker.predict_proba(features)[:, 1]
-        else:
-            scores = ranker.predict(features)
-        chosen = int(scores.argmax())
+        chosen = best_ranked_index(ranker, ranking_features(windows, photo.size, hog_grid))
         left, top, right, bottom = windows[chosen].box
         width, height = photo.size
         box = (left / width, top / height, (right - left) / width, (bottom - top) / height)

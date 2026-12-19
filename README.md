@@ -234,6 +234,16 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a \
 
 The NMS 0.5 reranker trained on 499,693 fold-held-out candidates. On local test, 47 photos moved above the 0.5 IoU threshold and 30 moved below it.
 
+#### Refine the selected hand box
+
+Keep the HOG detector, NMS 0.5, and top-50 reranker fixed. Reconstruct the cached fold-held-out boxes and verify their IoUs against the training annotations. Use candidates with IoU ≥ 0.25 to fit four gradient-boosted regressors for center offsets and log-size changes. Limit movement to half a box dimension per axis and size changes to one-half through twice the original dimensions. Clip the refined box to the photo.
+
+```sh
+uv run --locked python -m hand_gesture_classification.refine_track_a_boxes
+```
+
+The command checks each original selection against the stored reranker output and saves paired predictions and the fitted regressors in `artifacts/track_a_refined/`.
+
 ## Track B baseline
 
 ### 1. Prepare the data
