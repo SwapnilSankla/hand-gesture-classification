@@ -220,6 +220,20 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a \
   --output-dir artifacts/track_a_reranked_top50_nms50
 ```
 
+| Held-out training fold | Photos | Qualifying candidate at NMS 0.3 | Qualifying candidate at NMS 0.5 |
+| --- | ---: | ---: | ---: |
+| 1 | 3,334 | 2,060 | 2,405 |
+| 2 | 3,333 | 2,035 | 2,417 |
+| 3 | 3,333 | 1,996 | 2,389 |
+| Total | 10,000 | 60.91% | **72.11%** |
+
+| Top-50 reranker on the same 400 local test photos | Mean IoU | Share at IoU ≥ 0.5 | Candidate coverage |
+| --- | ---: | ---: | ---: |
+| NMS 0.3 | 0.2894 | 29.75% (119/400) | 58.75% (235/400) |
+| NMS 0.5 | **0.3060** | **34.00% (136/400)** | **71.25% (285/400)** |
+
+The NMS 0.5 reranker trained on 499,693 fold-held-out candidates. On local test, 47 photos moved above the 0.5 IoU threshold and 30 moved below it.
+
 ## Track B baseline
 
 ### 1. Prepare the data
