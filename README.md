@@ -140,6 +140,13 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a \
   --output-dir artifacts/track_a_reranked_fine_hog
 ```
 
+| HOG grid | Ranking features | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: | ---: |
+| 3 × 3 pooled | 88 | 0.2739 | **28.50% (114/400)** |
+| 7 × 7 | 448 | **0.2804** | 28.25% (113/400) |
+
+Both runs used the same 199,950 fold-held-out candidates and the same local test shortlists. The finer grid increased mean IoU by 0.0065 and produced one fewer box at IoU ≥ 0.5.
+
 ## Track B baseline
 
 ### 1. Prepare the data
