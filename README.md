@@ -311,6 +311,16 @@ The runner checks that the test IDs and the best available raw and refined IoUs 
 
 The weighted rectangle positive rate was 1.68%, matching the full rectangle candidate pool. The reranker chose rectangles on 234 of 400 photos, compared with 386 for the original rectangle model. The two rectangle runs had identical candidate coverage and identical saved refiner parameters.
 
+#### Rank with several IoU thresholds
+
+Reuse the weighted rectangle sample, the fitted IoU ≥ 0.50 classifier, and the box refiner. Fit three more classifiers at IoU thresholds of 0.10, 0.25, and 0.75. Approximate expected IoU by integrating the four predicted threshold probabilities with linear interpolation between thresholds.
+
+```sh
+uv run --locked python -m hand_gesture_classification.rerank_track_a_rectangles \
+  --ordinal-reference artifacts/track_a_rectangles_weighted \
+  --output-dir artifacts/track_a_rectangles_ordinal
+```
+
 ## Track B baseline
 
 ### 1. Prepare the data

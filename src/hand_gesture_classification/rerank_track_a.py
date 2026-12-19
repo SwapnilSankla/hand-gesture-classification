@@ -47,6 +47,18 @@ class ScorePredictor(Protocol):
 type BoxRanker = HistGradientBoostingClassifier | ScorePredictor
 
 
+@dataclass(frozen=True)
+class ExpectedIoURanker:
+    thresholds: tuple[float, ...]
+    classifiers: tuple[HistGradientBoostingClassifier, ...]
+
+    def predict(self, features: np.ndarray) -> np.ndarray:
+        """Approximate expected overlap by integrating the threshold probabilities."""
+        probabilities = [classifier.predict_proba(features)[:, 1] for classifier in self.classifiers]
+        survival = np.column_stack((np.ones(len(features)), *probabilities, np.zeros(len(features))))
+        return np.trapezoid(survival, x=(0.0, *self.thresholds, 1.0), axis=1)
+
+
 def shortlist_sizes(positions: np.ndarray, limit: int = SHORTLIST_SIZE) -> np.ndarray:
     """Recover photo groups from each cached box's zero-based SVM rank."""
     starts = np.flatnonzero(positions == 0)

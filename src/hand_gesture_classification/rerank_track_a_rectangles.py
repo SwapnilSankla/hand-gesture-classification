@@ -23,11 +23,12 @@ from .refine_track_a_boxes import (
     ious_for_boxes,
     refine_boxes,
 )
-from .rerank_track_a import best_ranked_index, person_fold_assignments, ranking_features, shortlist
+from .rerank_track_a import BoxRanker, ExpectedIoURanker, best_ranked_index, person_fold_assignments, ranking_features, shortlist
 from .train_track_a import image_path
 
 
 ASPECT_RATIOS = (0.67, 1.50)
+IOU_THRESHOLDS = (0.10, 0.25, 0.50, 0.75)
 
 
 def anchors_from_corners(boxes: np.ndarray) -> np.ndarray:
@@ -122,7 +123,7 @@ def summarize_fold_coverage(folds: np.ndarray, square_best: np.ndarray, rect_bes
 
 def evaluate_models(
     photos: Path, test_sample: list[HandAnnotation], reference: dict, cache_dir: Path, refiner_dir: Path,
-    ranker: HistGradientBoostingClassifier, refiners: tuple,
+    ranker: BoxRanker, refiners: tuple,
 ) -> list[tuple]:
     detector = joblib.load(reference["detector"])
     baseline_ranker = joblib.load(cache_dir / "reranker.joblib")
@@ -162,7 +163,7 @@ def evaluate_models(
 
 
 def write_results(
-    output_dir: Path, ranker: HistGradientBoostingClassifier, refiners: tuple, predictions: list[tuple], report: dict,
+    output_dir: Path, ranker: BoxRanker, refiners: tuple, predictions: list[tuple], report: dict,
 ) -> None:
     report["local_test_photos"] = len(predictions)
     report["rectangles_selected"] = int(np.count_nonzero([row[5] != 1.0 for row in predictions]))
@@ -188,14 +189,17 @@ def main() -> None:
     parser.add_argument("--refiner-dir", type=Path, default=Path("artifacts/track_a_refined"))
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_a_rectangles"))
     parser.add_argument("--workers", type=int, default=6)
-    parser.add_argument("--weighted-reference", type=Path, help="Use weighted sampling and keep this run's refiner fixed.")
+    references = parser.add_mutually_exclusive_group()
+    references.add_argument("--weighted-reference", type=Path, help="Use weighted sampling and keep this run's refiner fixed.")
+    references.add_argument("--ordinal-reference", type=Path, help="Keep a weighted run's refiner and 0.50 classifier fixed.")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("The number of workers must be positive.")
-    weighted = args.weighted_reference is not None
-    if weighted and args.weighted_reference.resolve() == args.output_dir.resolve():
+    weighted_reference = args.ordinal_reference or args.weighted_reference
+    weighted = weighted_reference is not None
+    if weighted and weighted_reference.resolve() == args.output_dir.resolve():
         parser.error("The weighted run needs a separate output directory from its reference.")
-    fixed_refiners = joblib.load(args.weighted_reference / "model.joblib")["refiners"] if weighted else None
+    fixed_models = joblib.load(weighted_reference / "model.joblib") if weighted else None
 
     reference = json.loads((args.cache_dir / "metrics.json").read_text(encoding="utf-8"))
     seed = reference["seed"]
@@ -249,8 +253,23 @@ def main() -> None:
     ranker = HistGradientBoostingClassifier(max_iter=120, min_samples_leaf=40, early_stopping=False, random_state=seed)
     if weighted:
         weights = np.concatenate(rect_weights)
-        ranker.fit(features, targets >= 0.5, sample_weight=np.concatenate((np.ones(len(square_ious)), weights)))
-        refiners = fixed_refiners
+        sample_weights = np.concatenate((np.ones(len(square_ious)), weights))
+        refiners = fixed_models["refiners"]
+        if args.ordinal_reference:
+            params = fixed_models["ranker"].get_params()
+            classifiers = []
+            for threshold in IOU_THRESHOLDS:
+                if threshold == 0.5:
+                    classifier = fixed_models["ranker"]
+                else:
+                    print(f"  Fitting IoU ≥ {threshold:.2f}.", flush=True)
+                    classifier = HistGradientBoostingClassifier(**params).fit(
+                        features, targets >= threshold, sample_weight=sample_weights,
+                    )
+                classifiers.append(classifier)
+            ranker = ExpectedIoURanker(IOU_THRESHOLDS, tuple(classifiers))
+        else:
+            ranker.fit(features, targets >= 0.5, sample_weight=sample_weights)
     else:
         ranker.fit(features, targets >= 0.5)
         match = targets >= TRAIN_MIN_IOU
@@ -267,14 +286,20 @@ def main() -> None:
         "fold_coverage": validation,
     }
     if weighted:
-        previous = load_predictions(args.weighted_reference / "local_predictions.csv")
+        previous = load_predictions(weighted_reference / "local_predictions.csv")
         for row, old in zip(predictions, previous, strict=True):
             if row[0] != old["image_id"] or not np.allclose(
                 row[-2:], [float(old["best_raw_iou"]), float(old["best_refined_iou"])], atol=1e-12, rtol=1e-10,
             ):
                 raise ValueError("The weighted run must keep the reference candidate boxes and refiner fixed.")
-        report["fixed_refiner"] = str(args.weighted_reference / "model.joblib")
+        report["fixed_refiner"] = str(weighted_reference / "model.joblib")
         report["weighted_rectangle_positive_fraction"] = float(np.average(rectangle_ious >= 0.5, weights=weights))
+    if args.ordinal_reference:
+        original = json.loads((weighted_reference / "metrics.json").read_text(encoding="utf-8"))
+        for field in ("training_candidates", "rectangular_training_candidates", "fold_coverage", "weighted_rectangle_positive_fraction"):
+            if report[field] != original[field]:
+                raise ValueError(f"The multi-threshold run must reuse the weighted training set. Mismatch: {field}.")
+        report["iou_thresholds"] = IOU_THRESHOLDS
     write_results(args.output_dir, ranker, refiners, predictions, report)
 
 
