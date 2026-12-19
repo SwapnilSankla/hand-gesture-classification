@@ -37,6 +37,7 @@ from .train_track_a import (
 
 
 SHORTLIST_SIZE = 20
+DEFAULT_NMS_IOU = 0.3
 
 
 class ScorePredictor(Protocol):
@@ -46,8 +47,10 @@ class ScorePredictor(Protocol):
 type BoxRanker = HistGradientBoostingClassifier | ScorePredictor
 
 
-def shortlist(photo: Image.Image, detector: LinearSVC, size: int = SHORTLIST_SIZE) -> list[ScoredWindow]:
-    return non_maximum_suppression(scan_windows(photo, detector), limit=size)
+def shortlist(
+    photo: Image.Image, detector: LinearSVC, size: int = SHORTLIST_SIZE, nms_iou: float = DEFAULT_NMS_IOU,
+) -> list[ScoredWindow]:
+    return non_maximum_suppression(scan_windows(photo, detector), iou_threshold=nms_iou, limit=size)
 
 
 def ranking_features(
@@ -162,16 +165,28 @@ def fit_fold_detectors(
     return detectors
 
 
+@dataclass(frozen=True)
+class FoldCandidates:
+    features: NDArray[np.float32] | None
+    ious: list[float]
+    reference_best_iou: float
+
+
 def held_out_candidates(
     photos: Path, row: HandAnnotation, detector: LinearSVC, hog_grid: int = 3,
-    shortlist_size: int = SHORTLIST_SIZE,
-) -> tuple[NDArray[np.float32], list[float]] | None:
+    shortlist_size: int = SHORTLIST_SIZE, nms_iou: float = DEFAULT_NMS_IOU,
+) -> FoldCandidates:
     with Image.open(image_path(photos, row)) as photo:
-        windows = shortlist(photo, detector, shortlist_size)
-        if not windows:
-            return None
+        scanned = list(scan_windows(photo, detector))
         truth = annotated_box(row, photo.size)
-        return ranking_features(windows, photo.size, hog_grid), [box_iou(window.box, truth) for window in windows]
+        windows = non_maximum_suppression(scanned, iou_threshold=nms_iou, limit=shortlist_size)
+        ious = [box_iou(window.box, truth) for window in windows]
+        reference_ious = ious
+        if nms_iou != DEFAULT_NMS_IOU:
+            reference = non_maximum_suppression(scanned, iou_threshold=DEFAULT_NMS_IOU, limit=shortlist_size)
+            reference_ious = [box_iou(window.box, truth) for window in reference]
+        features = ranking_features(windows, photo.size, hog_grid) if windows else None
+        return FoldCandidates(features, ious, max(reference_ious, default=0.0))
 
 
 @dataclass(frozen=True)
@@ -186,10 +201,10 @@ class RankedPrediction:
 
 def score_photo(
     photos: Path, row: HandAnnotation, detector: LinearSVC, ranker: BoxRanker, hog_grid: int = 3,
-    shortlist_size: int = SHORTLIST_SIZE,
+    shortlist_size: int = SHORTLIST_SIZE, nms_iou: float = DEFAULT_NMS_IOU,
 ) -> RankedPrediction:
     with Image.open(image_path(photos, row)) as photo:
-        windows = shortlist(photo, detector, shortlist_size)
+        windows = shortlist(photo, detector, shortlist_size, nms_iou)
         if not windows:
             return RankedPrediction(row.image_id, (0.0, 0.0, 0.0, 0.0), 0.0, 0.0, 0.0, 0)
         features = ranking_features(windows, photo.size, hog_grid)
@@ -215,11 +230,14 @@ def main() -> None:
     parser.add_argument("--objective", choices=("iou", "iou-at-least-half"), default="iou")
     parser.add_argument("--hog-grid", type=int, choices=(3, BLOCKS_PER_WINDOW), default=3)
     parser.add_argument("--shortlist-size", type=int, default=SHORTLIST_SIZE)
+    parser.add_argument("--nms-iou", type=float, default=DEFAULT_NMS_IOU)
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("The number of workers must be positive.")
     if args.shortlist_size < 1:
         parser.error("The shortlist size must be positive.")
+    if not 0 <= args.nms_iou <= 1:
+        parser.error("The NMS IoU threshold must be between 0 and 1.")
 
     seed = 42
     rng = Random(seed)
@@ -244,19 +262,22 @@ def main() -> None:
         raise ValueError("A training photo has no held-out detector.")
 
     arrays, target_ious = [], []
+    fold_best = np.zeros((len(sample), 2))
     with parallel_config(backend="loky", inner_max_num_threads=1):
         fold_detectors = fit_fold_detectors(photos, sample, held_out, rng, seed, args.workers)
         print(f"Generating top-{args.shortlist_size} candidates for held-out people within the training sample.", flush=True)
         with Parallel(n_jobs=args.workers, return_as="generator") as parallel:
             photo_results = parallel(
-                delayed(held_out_candidates)(photos, row, fold_detectors[fold], args.hog_grid, args.shortlist_size)
+                delayed(held_out_candidates)(
+                    photos, row, fold_detectors[fold], args.hog_grid, args.shortlist_size, args.nms_iou
+                )
                 for row, fold in zip(sample, held_out, strict=True)
             )
             for index, result in enumerate(photo_results, start=1):
-                if result is not None:
-                    features, ious = result
-                    arrays.append(features)
-                    target_ious.extend(ious)
+                fold_best[index - 1] = (result.reference_best_iou, max(result.ious, default=0.0))
+                if result.features is not None:
+                    arrays.append(result.features)
+                    target_ious.extend(result.ious)
                 if index % 1000 == 0:
                     print(f"  Scored {index:,}/{len(sample):,} fold-held-out photos.", flush=True)
     if not arrays:
@@ -274,12 +295,26 @@ def main() -> None:
     ranker.fit(training_features, usable if classify else ious)
 
     print(f"Scoring {len(test_sample):,} local test photos.", flush=True)
-    results = [score_photo(photos, row, detector, ranker, args.hog_grid, args.shortlist_size) for row in test_sample]
+    results = [
+        score_photo(photos, row, detector, ranker, args.hog_grid, args.shortlist_size, args.nms_iou)
+        for row in test_sample
+    ]
     comparisons = {
         "original": [row.original_iou for row in results],
         "reranked": [row.reranked_iou for row in results],
         "best_available": [row.best_candidate_iou for row in results],
     }
+    validation = []
+    for fold in range(len(fold_detectors)):
+        best = fold_best[held_out == fold]
+        validation.append({
+            "fold": fold + 1,
+            "photos": len(best),
+            "reference_boxes_at_iou_0_5": int(np.count_nonzero(best[:, 0] >= 0.5)),
+            "selected_boxes_at_iou_0_5": int(np.count_nonzero(best[:, 1] >= 0.5)),
+            "reference_mean_best_iou": float(best[:, 0].mean()),
+            "selected_mean_best_iou": float(best[:, 1].mean()),
+        })
     metrics = {
         "seed": seed,
         "train_photos": len(sample),
@@ -293,6 +328,8 @@ def main() -> None:
         "reranker_training_candidates_at_iou_0_5": int(np.count_nonzero(usable)),
         "reranker_training_photos_with_candidates": len(arrays),
         "shortlist_limit": args.shortlist_size,
+        "nms_iou": args.nms_iou,
+        "fold_candidate_validation": validation,
         "local_test_photos": len(results),
         "missed_detections": sum(row.candidate_count == 0 for row in results),
         "detector": str(args.detector),

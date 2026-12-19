@@ -210,6 +210,16 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a \
 
 The expanded model trained on 493,351 fold-held-out candidates. The 199,950 original training vectors and IoU labels matched exactly when selecting the top-20 prefix. On local test, 21 photos moved above IoU 0.5 and 15 moved below it.
 
+#### Relax non-maximum suppression for the top 50
+
+Apply IoU thresholds of 0.3 and 0.5 to identical SVM-scored windows for each fold-held-out photo. Compare candidate coverage within each person-grouped fold. Train the same classifier and 448 features on the 0.5 shortlists, and evaluate on the same 400 local test photos as the original top-50 model.
+
+```sh
+uv run --locked python -m hand_gesture_classification.rerank_track_a \
+  --objective iou-at-least-half --hog-grid 7 --shortlist-size 50 --nms-iou 0.5 \
+  --output-dir artifacts/track_a_reranked_top50_nms50
+```
+
 ## Track B baseline
 
 ### 1. Prepare the data
