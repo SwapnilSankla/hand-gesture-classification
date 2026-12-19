@@ -339,6 +339,14 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a_rectangles 
   --output-dir artifacts/track_a_rectangles_colour
 ```
 
+| Same 400 local test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Square pipeline | 0.3515 | 42.00% (168/400) |
+| Weighted rectangle classifier | 0.3507 | 44.00% (176/400) |
+| Weighted rectangle classifier with colour and contour cues | **0.3983** | **47.75% (191/400)** |
+
+Adding the three cues moved 47 photos above IoU 0.5 and 32 below it. A paired bootstrap resampling people gave a 95% interval of +0.0211 to +0.0744 for the mean-IoU gain over the weighted rectangle classifier. Candidate coverage and the refiner matched the weighted run.
+
 ## Track B baseline
 
 ### 1. Prepare the data
