@@ -203,6 +203,13 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a \
   --output-dir artifacts/track_a_reranked_top50
 ```
 
+| Shortlist on the same 400 local test photos | Mean IoU | Share at IoU ≥ 0.5 | Photos with a qualifying candidate |
+| --- | ---: | ---: | ---: |
+| Top 20 | 0.2804 | 28.25% (113/400) | 197/400 |
+| Top 50 | **0.2894** | **29.75% (119/400)** | **235/400** |
+
+The expanded model trained on 493,351 fold-held-out candidates. The 199,950 original training vectors and IoU labels matched exactly when selecting the top-20 prefix. On local test, 21 photos moved above IoU 0.5 and 15 moved below it.
+
 ## Track B baseline
 
 ### 1. Prepare the data
