@@ -147,6 +147,24 @@ uv run --locked python -m hand_gesture_classification.rerank_track_a \
 
 Both runs used the same 199,950 fold-held-out candidates and the same local test shortlists. The finer grid increased mean IoU by 0.0065 and produced one fewer box at IoU ≥ 0.5.
 
+#### Pairwise ranking of the same top-20 boxes
+
+Reuse the 448-feature cache from the finer-HOG run. Each photo is one ranking group. An XGBoost ranker learns to place candidates with IoU ≥ 0.5 above the other candidates in the same group. The original HOG detector supplies the exact same shortlist for evaluation.
+
+```sh
+uv run --locked python -m hand_gesture_classification.rerank_track_a_pairwise
+```
+
+The runner writes the native XGBoost model, metrics, and local predictions under `artifacts/track_a_reranked_pairwise/`.
+
+| Method on the same 400 local test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Pointwise classifier, 3 × 3 HOG | 0.2739 | **28.50% (114/400)** |
+| Pointwise classifier, 7 × 7 HOG | **0.2804** | 28.25% (113/400) |
+| Pairwise ranker, 7 × 7 HOG | 0.2494 | 26.75% (107/400) |
+
+The pairwise ranker reused all 199,950 fold-held-out candidate rows across 10,000 photo groups. The 7 × 7 pointwise classifier retained the highest mean IoU.
+
 ## Track B baseline
 
 ### 1. Prepare the data

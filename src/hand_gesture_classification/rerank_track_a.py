@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 from random import Random
+from typing import Protocol
 
 import joblib
 import numpy as np
@@ -36,7 +37,13 @@ from .train_track_a import (
 
 
 SHORTLIST_SIZE = 20
-type BoxRanker = HistGradientBoostingClassifier | HistGradientBoostingRegressor
+
+
+class ScorePredictor(Protocol):
+    def predict(self, features: np.ndarray) -> np.ndarray: ...
+
+
+type BoxRanker = HistGradientBoostingClassifier | ScorePredictor
 
 
 def shortlist(photo: Image.Image, detector: LinearSVC) -> list[ScoredWindow]:
