@@ -251,6 +251,24 @@ The command checks each original selection against the stored reranker output an
 
 The refiner trained on 35,845 fold-held-out candidates. Refinement moved 42 photos above the 0.5 IoU threshold and ten below it. A paired bootstrap resampling people gave a 95% interval of +0.0341 to +0.0570 for the mean-IoU gain.
 
+#### Refine the shortlist before ranking
+
+Reuse the NMS 0.5 top-50 candidate cache. Fit each fold's box refiner on candidates from the other folds and generate post-refinement IoU targets for its held-out people. Train a gradient-boosted regressor on these targets using the same 448 HOG, SVM, and geometry inputs. On local test, apply the saved full-training refiner to the fixed detector's shortlist and choose the box with the highest predicted post-refinement IoU.
+
+```sh
+uv run --locked python -m hand_gesture_classification.rerank_track_a_refined
+```
+
+The command reproduces the original rank-then-refine result and writes the paired comparison to `artifacts/track_a_reranked_after_refinement/`.
+
+| Selection on the same 400 local test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Threshold classifier, then refine the selected box | **0.3515** | **42.00% (168/400)** |
+| Refine all boxes, then rank by predicted refined IoU | 0.3056 | 32.00% (128/400) |
+| Best refined candidate, selected using the annotation | 0.6294 | 82.00% (328/400) |
+
+The new regressor trained on 499,693 post-refinement IoU targets. Each target came from a refiner fit without that photo's fold. The new selection moved 15 photos above the threshold and 55 below it. The threshold classifier followed by refinement remains the strongest result on this split.
+
 ## Track B baseline
 
 ### 1. Prepare the data

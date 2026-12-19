@@ -24,47 +24,76 @@ MAX_SHIFT = 0.5
 MAX_SIZE_RATIO = 2.0
 
 
-def refinement_targets(
+def cached_box_geometry(
     features: np.ndarray, ious: np.ndarray, rows: list[HandAnnotation], limit: int
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Match each candidate to its photo and check that its IoU matches the cache."""
     counts = shortlist_sizes(features[:, -5], limit)
     if len(rows) != len(counts):
         raise ValueError("The cache must contain a shortlist for every training photo in order.")
     truth = np.repeat(np.asarray([row.box for row in rows]), counts, axis=0)
     anchors = features[:, -4:].astype(np.float64)
-    sizes = anchors[:, 2:]
-    left_top = anchors[:, :2] - sizes / 2
-    overlap = np.maximum(0, np.minimum(left_top + sizes, truth[:, :2] + truth[:, 2:]) - np.maximum(left_top, truth[:, :2]))
-    intersection = overlap.prod(axis=1)
-    union = sizes.prod(axis=1) + truth[:, 2:].prod(axis=1) - intersection
-    if np.any(sizes <= 0) or not np.allclose(intersection / union, ious, atol=2e-6, rtol=1e-5):
+    if np.any(anchors[:, 2:] <= 0) or not np.allclose(
+        ious_for_boxes(anchor_corners(anchors), np.hstack((truth[:, :2], truth[:, :2] + truth[:, 2:]))),
+        ious, atol=2e-6, rtol=1e-5,
+    ):
         raise ValueError("Reconstructed candidate IoUs do not match the cache.")
+    return anchors, truth, counts
 
-    matched = ious >= TRAIN_MIN_IOU
-    anchors, truth = anchors[matched], truth[matched]
+
+def anchor_corners(anchors: np.ndarray) -> np.ndarray:
+    half_sizes = anchors[:, 2:] / 2
+    return np.hstack((anchors[:, :2] - half_sizes, anchors[:, :2] + half_sizes))
+
+
+def ious_for_boxes(boxes: np.ndarray, truth: np.ndarray) -> np.ndarray:
+    overlap = np.maximum(0, np.minimum(boxes[:, 2:], truth[..., 2:]) - np.maximum(boxes[:, :2], truth[..., :2]))
+    intersection = overlap.prod(axis=1)
+    union = (boxes[:, 2:] - boxes[:, :2]).prod(axis=1) + (truth[..., 2:] - truth[..., :2]).prod(axis=-1) - intersection
+    return intersection / union
+
+
+def correction_targets(anchors: np.ndarray, truth: np.ndarray) -> np.ndarray:
     truth_center = truth[:, :2] + truth[:, 2:] / 2
     shifts = (truth_center - anchors[:, :2]) / anchors[:, 2:]
     size_changes = np.log(truth[:, 2:] / anchors[:, 2:])
-    return features[matched], np.hstack((shifts, size_changes))
+    return np.hstack((shifts, size_changes))
+
+
+def refinement_targets(
+    features: np.ndarray, ious: np.ndarray, rows: list[HandAnnotation], limit: int
+) -> tuple[np.ndarray, np.ndarray]:
+    anchors, truth, _ = cached_box_geometry(features, ious, rows, limit)
+    matched = ious >= TRAIN_MIN_IOU
+    return features[matched], correction_targets(anchors[matched], truth[matched])
+
+
+def fit_refiners(features: np.ndarray, targets: np.ndarray, seed: int) -> tuple[HistGradientBoostingRegressor, ...]:
+    return tuple(
+        HistGradientBoostingRegressor(max_iter=100, max_leaf_nodes=15, min_samples_leaf=40, random_state=seed)
+        .fit(features, target)
+        for target in targets.T
+    )
+
+
+def refine_boxes(
+    boxes: np.ndarray, features: np.ndarray, models: tuple[HistGradientBoostingRegressor, ...]
+) -> np.ndarray:
+    """Refine normalized corner boxes while keeping them inside the image."""
+    sizes = boxes[:, 2:] - boxes[:, :2]
+    deltas = np.column_stack([model.predict(features) for model in models])
+    centers = (boxes[:, :2] + boxes[:, 2:]) / 2 + np.clip(deltas[:, :2], -MAX_SHIFT, MAX_SHIFT) * sizes
+    log_limit = np.log(MAX_SIZE_RATIO)
+    half = sizes * np.exp(np.clip(deltas[:, 2:], -log_limit, log_limit)) / 2
+    return np.hstack((np.maximum(0, centers - half), np.minimum(1, centers + half)))
 
 
 def refined_box(
     box: Box, features: np.ndarray, models: tuple[HistGradientBoostingRegressor, ...]
 ) -> Box:
     """Refine a normalized corner box, keeping it inside the image."""
-    left, top, right, bottom = box
-    width, height = right - left, bottom - top
-    deltas = np.asarray([model.predict(features[None, :])[0] for model in models])
-    dx, dy = np.clip(deltas[:2], -MAX_SHIFT, MAX_SHIFT)
-    log_limit = np.log(MAX_SIZE_RATIO)
-    sx, sy = np.exp(np.clip(deltas[2:], -log_limit, log_limit))
-    cx, cy = (left + right) / 2 + dx * width, (top + bottom) / 2 + dy * height
-    half_width, half_height = width * sx / 2, height * sy / 2
-    return (
-        max(0.0, cx - half_width), max(0.0, cy - half_height),
-        min(1.0, cx + half_width), min(1.0, cy + half_height),
-    )
+    left, top, right, bottom = refine_boxes(np.asarray([box]), features[None, :], models)[0]
+    return float(left), float(top), float(right), float(bottom)
 
 
 @dataclass(frozen=True)
@@ -116,11 +145,7 @@ def main() -> None:
         raise ValueError("No cached boxes meet the minimum overlap for refinement.")
 
     print(f"Fitting four box corrections on {len(features):,} overlapping candidates.", flush=True)
-    models = tuple(
-        HistGradientBoostingRegressor(max_iter=100, max_leaf_nodes=15, min_samples_leaf=40, random_state=seed)
-        .fit(features, target)
-        for target in targets.T
-    )
+    models = fit_refiners(features, targets, seed)
     detector = joblib.load(reference["detector"])
     ranker = joblib.load(args.cache_dir / "reranker.joblib")
     with (args.cache_dir / "local_predictions.csv").open(encoding="utf-8", newline="") as source:

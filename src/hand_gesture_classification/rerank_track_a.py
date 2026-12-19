@@ -62,6 +62,20 @@ def shortlist_sizes(positions: np.ndarray, limit: int = SHORTLIST_SIZE) -> np.nd
     return sizes
 
 
+def person_fold_assignments(sample: list[HandAnnotation], seed: int) -> np.ndarray:
+    signs = [row.sign for row in sample]
+    people = np.asarray([row.user_id for row in sample])
+    folds = StratifiedGroupKFold(n_splits=3, shuffle=True, random_state=seed)
+    held_out = np.full(len(sample), -1, dtype=np.int8)
+    for fold, (fit, score) in enumerate(folds.split(sample, signs, groups=people)):
+        if set(people[fit]) & set(people[score]) or np.any(held_out[score] != -1):
+            raise ValueError("The person-grouped folds must score each training photo once.")
+        held_out[score] = fold
+    if np.any(held_out < 0):
+        raise ValueError("A training photo has no held-out detector.")
+    return held_out
+
+
 def best_ranked_index(ranker: BoxRanker, features: np.ndarray) -> int:
     if isinstance(ranker, HistGradientBoostingClassifier):
         scores = ranker.predict_proba(features)[:, 1]
@@ -265,19 +279,11 @@ def main() -> None:
     train, test = split_by_person(rows, test_size=0.2, seed=seed)
     sample = rng.sample(train, 10_000)
     test_sample = Random(seed).sample(test, 400)
-    signs = [row.sign for row in sample]
-    people = np.asarray([row.user_id for row in sample])
-    if set(people) & {row.user_id for row in test_sample}:
+    people = {row.user_id for row in sample}
+    if people & {row.user_id for row in test_sample}:
         raise ValueError("A training person appears in the local test sample.")
 
-    folds = StratifiedGroupKFold(n_splits=3, shuffle=True, random_state=seed)
-    held_out = np.full(len(sample), -1, dtype=np.int8)
-    for fold, (fit, score) in enumerate(folds.split(sample, signs, groups=people)):
-        if set(people[fit]) & set(people[score]) or np.any(held_out[score] != -1):
-            raise ValueError("The person-grouped folds must score each training photo once.")
-        held_out[score] = fold
-    if np.any(held_out < 0):
-        raise ValueError("A training photo has no held-out detector.")
+    held_out = person_fold_assignments(sample, seed)
 
     arrays, target_ious = [], []
     fold_best = np.zeros((len(sample), 2))
@@ -336,7 +342,7 @@ def main() -> None:
     metrics = {
         "seed": seed,
         "train_photos": len(sample),
-        "train_people": len(set(people)),
+        "train_people": len(people),
         "folds": len(fold_detectors),
         "fold_scoring_photos": np.bincount(held_out).tolist(),
         "objective": args.objective,
