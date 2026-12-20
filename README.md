@@ -755,6 +755,23 @@ The detector scans aspect ratios 0.5, 0.67, 1, 1.5, and 2 on the existing image 
 
 Measure whether the first 5 and first 50 windows after nonmaximum suppression include a raw box at IoU ≥ 0.5 on the same 1,000 tuning photos. Compare to the 10,000-photo and 65,656-photo HOG boosters using the corresponding held-out detector for each person. Refit both reranker scores on new proposals for the same 10,000 training photos. Keep the existing refiners, geometric vote, and box fusion. Choose the blend on tuning and compare with the existing fusion pipeline on the same 2,000 person-held-out test photos. Checkpoints and predictions are in `artifacts/track_a_direct_rectangles/`.
 
+| Detector | Detector training sample | Top-5 coverage at IoU ≥ 0.5 | Top-50 coverage at IoU ≥ 0.5 | Top-50 best mean IoU |
+| --- | ---: | ---: | ---: | ---: |
+| Contextual HOG boost | 10,000 | 68.8% | 89.5% | 0.6102 |
+| Contextual HOG boost | 65,656 | 67.8% | 88.4% | 0.6120 |
+| Direct rectangular boost | 10,000 | **71.7%** | **93.2%** | **0.6610** |
+
+These are raw-window scores on the 1,000 tuning photos before reranking or box refinement. The training sample column gives the size of the detector's training pool. Each person is scored by the corresponding fold detector trained on the other two folds.
+
+| Pipeline on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Full-data HOG detector + box fusion | 0.6269 | 78.20% (1,564/2,000) | 42.20% (844/2,000) |
+| Direct rectangles + refitted reranker + box fusion | 0.6250 | 77.90% (1,558/2,000) | 41.45% (829/2,000) |
+
+The direct reranker used 500,000 boxes and selected a blend weight of 1.0. Mean IoU changed by −0.0019, with a paired 95% user-bootstrap interval of −0.0108 to +0.0070. At IoU ≥ 0.5, it recovered 119 misses and lost 125 hits. The notebook's IoU function reproduced both scores per photo.
+
+The direct detector found stronger raw windows on tuning, but the best refined box averaged 0.7735 there, versus 0.7964 for full-data HOG. The direct pipeline refines 50 windows. The HOG pipeline expands its squares into rectangle variants before refinement. Keep the existing HOG and fusion pipeline as the reference.
+
 ## Track B baseline
 
 ### 1. Prepare the data
