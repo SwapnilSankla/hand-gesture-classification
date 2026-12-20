@@ -502,6 +502,21 @@ Choose the blend weight using the same nine settings on the same 1,000 tuning ph
 
 Both scorers selected a blend weight of 2. The context features raised mean IoU by 0.0379, with a paired 95% user-bootstrap interval of +0.0283 to +0.0471. Of the photos that changed sides of the threshold, 165 moved above it and 60 fell below it. Best available mean IoU remained 0.7511.
 
+#### Add coarse context from a 4× crop
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_final_crop_blend --far-context
+```
+
+Keep the 896 tight and 2× features and append 84 from a crop four times as wide and tall as the final box, clipped to the image. Pool the 4× HOG into a 3×3 spatial grid with nine orientations per cell, and add the same three colour and contour cues. Reuse the existing 2× training features, candidate weights, and IoU targets. Tune the blend weight on the same 1,000 photos and compare both scorers on the same 2,000 test photos with all three box refiners fixed. Checkpoints and scores are in `artifacts/track_a_final_crop_far/`.
+
+| Scorer on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Tight crop + 2× context | 0.5586 | 67.55% (1,351/2,000) |
+| Tight crop + 2× and 4× context | 0.5593 | 67.80% (1,356/2,000) |
+
+Both scorers selected a blend weight of 2. The 4× context gained 0.0007 mean IoU, with a paired 95% user-bootstrap interval of −0.0054 to +0.0069. Of the photos that crossed the threshold, 62 moved above it and 57 fell below it. Best available mean IoU remained 0.7511. The 2× scorer remains the default for comparison because this run found little evidence of a gain from the additional crop.
+
 ## Track B baseline
 
 ### 1. Prepare the data
