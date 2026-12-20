@@ -49,15 +49,19 @@ def rectangular_proposals(anchors: np.ndarray) -> tuple[np.ndarray, np.ndarray, 
     return np.concatenate(boxes), np.tile(np.arange(len(anchors)), len(ASPECT_RATIOS)), np.repeat(ASPECT_RATIOS, len(anchors))
 
 
+def crop_hog(photo: Image.Image, box: np.ndarray) -> np.ndarray:
+    left, top, right, bottom = box
+    bounds = normalized_box_to_pixels((left, top, right - left, bottom - top), photo.size)
+    return hog_blocks(crop_detection_window(photo, bounds)).mean(axis=(2, 3)).ravel()
+
+
 def rectangle_features(
     photo: Image.Image, boxes: np.ndarray, seed_features: np.ndarray, ratios: np.ndarray,
 ) -> np.ndarray:
     anchors = anchors_from_corners(boxes)
     vectors = []
     for box, anchor, seed, ratio in zip(boxes, anchors, seed_features, ratios, strict=True):
-        left, top, right, bottom = box
-        bounds = normalized_box_to_pixels((left, top, right - left, bottom - top), photo.size)
-        hog = hog_blocks(crop_detection_window(photo, bounds)).mean(axis=(2, 3)).ravel()
+        hog = crop_hog(photo, box)
         # Preserve the original seed's margin, margin gap, and rank.
         vectors.append(np.concatenate((hog, seed[-7:-4], anchor, [ratio])))
     return np.asarray(vectors, dtype=np.float32)

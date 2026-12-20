@@ -400,6 +400,24 @@ The full-data detector fits the same balanced, regularized squared-hinge objecti
 
 The full-data run completed on the Mac CPU. Mean IoU rose by 0.0125, with a paired 95% bootstrap interval of +0.0022 to +0.0227 when resampling test users. The share at IoU ≥ 0.5 rose by 2.10 percentage points. Of the 332 photos that switched sides of the threshold, 187 moved above it and 145 fell below it.
 
+#### Compare original and refined crops for IoU scoring
+
+Reuse the full-run candidate cache. Train fold-specific copies of the box refiner on overlapping cached candidates from the other folds. These copies provide post-refinement IoU targets for the same 10,000 training photos for both scorers. Both regressors use the same candidate weights, detector and geometry values, HOG transform, and colour cues. One computes its image features on the original crop and the other on the corrected crop.
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_refined_crops
+```
+
+The test uses the frozen full-data detector, proposals, and refiner for all three ranking methods. It matches the original test manifest and checks that the current model and best available refined boxes reproduce the full run's per-photo IoUs. Checkpoints and paired scores are in `artifacts/track_a_refined_crops/`.
+
+| Scorer on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Current full-data threshold classifier | **0.4434** | **55.15% (1,103/2,000)** |
+| Post-refinement IoU regressor, original crop | 0.3885 | 45.75% (915/2,000) |
+| Post-refinement IoU regressor, corrected crop | 0.4360 | 52.80% (1,056/2,000) |
+
+Both regressors trained on the same 689,012 candidates. Refreshing the crop gained 0.0475 mean IoU and 7.05 percentage points at the threshold. The paired 95% user-bootstrap interval for mean IoU was +0.0378 to +0.0575 versus the original-crop regressor and −0.0176 to +0.0029 versus the current full-data classifier.
+
 ## Track B baseline
 
 ### 1. Prepare the data
