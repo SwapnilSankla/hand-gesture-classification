@@ -102,7 +102,9 @@ def fit_scorer(root, name, files, targets, weights):
     if checkpoint.exists():
         return joblib.load(checkpoint)
     scratch = checkpoint.with_suffix(".npy")
-    matrix = np.lib.format.open_memmap(scratch, mode="w+", dtype=np.float64, shape=(len(targets), RANK_FEATURES))
+    with np.load(files[0]) as shard:
+        width = shard[name].shape[1]
+    matrix = np.lib.format.open_memmap(scratch, mode="w+", dtype=np.float64, shape=(len(targets), width))
     start = 0
     for file in files:
         with np.load(file) as shard:

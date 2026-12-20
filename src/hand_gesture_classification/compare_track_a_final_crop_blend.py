@@ -29,6 +29,9 @@ from .train_track_a_full import SEED, SHARD_PHOTOS, feature_shards, save_json, s
 
 TUNING_PHOTOS = 1000
 WEIGHTS = (0.0, 0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0)
+CONTEXT_SCALE = 2.0
+HOG_FEATURES = REFINER_FEATURES - 8
+CONTEXT_FEATURES = HOG_FEATURES + 3
 
 
 def load_edges(directory):
@@ -42,7 +45,14 @@ def advance(photo, boxes, features, vectors, colour, edge_models):
     return boxes, features
 
 
-def training_shard(cache, crop_cache, reused, photos, colour, folds, fold_models, start, rows):
+def add_context(photo, boxes, tight, vectors, colour):
+    margin = (boxes[:, 2:] - boxes[:, :2]) * ((CONTEXT_SCALE - 1) / 2)
+    wide = np.clip(np.column_stack((boxes[:, :2] - margin, boxes[:, 2:] + margin)), 0, 1)
+    context, = crop_features(photo, (wide,), vectors, colour)
+    return np.column_stack((tight, context[:, :HOG_FEATURES], context[:, -3:]))
+
+
+def training_shard(cache, crop_cache, reused, photos, colour, folds, fold_models, start, rows, *, context_reference=None):
     name = f"{start:06d}.npz"
     with np.load(cache / name) as source, np.load(reused.get(start, crop_cache / name)) as crops:
         owners = source["owners"]
@@ -55,7 +65,8 @@ def training_shard(cache, crop_cache, reused, photos, colour, folds, fold_models
         first_ious = crops["targets"][:end]
         weights = source["weights"][:end]
     raw = anchor_corners(vectors[:, -5:-1].astype(np.float64))
-    final_features = np.empty((len(owners), RANK_FEATURES), dtype=np.float32)
+    width = RANK_FEATURES + (CONTEXT_FEATURES if context_reference is not None else 0)
+    final_features = np.empty((len(owners), width), dtype=np.float32)
     targets = np.empty(len(owners))
     bounds = np.searchsorted(owners, np.arange(start, start + len(rows) + 1))
     for index, row in enumerate(rows):
@@ -68,12 +79,20 @@ def training_shard(cache, crop_cache, reused, photos, colour, folds, fold_models
         if not np.allclose(ious_for_boxes(first, truth), first_ious[group], atol=1e-12, rtol=1e-10):
             raise ValueError(f"The cached first-pass IoUs differ for {row.image_id}.")
         with Image.open(image_path(photos, row)) as photo:
-            final, final_features[group] = advance(photo, first, first_features[group], vectors[group], colour, edge_models)
+            final, features = advance(photo, first, first_features[group], vectors[group], colour, edge_models)
+            if context_reference is not None:
+                features = add_context(photo, final, features, vectors[group], colour)
+        final_features[group] = features
         targets[group] = ious_for_boxes(final, truth)
+    if context_reference is not None:
+        with np.load(context_reference / "training" / name) as prior:
+            np.testing.assert_array_equal(weights, prior["weights"])
+            np.testing.assert_allclose(targets, prior["targets"], atol=1e-12, rtol=1e-10)
+            np.testing.assert_array_equal(final_features[:, :RANK_FEATURES], prior["final_crop"])
     return {"final_crop": final_features, "targets": targets, "weights": weights}
 
 
-def score_shard(photos, models, fold_by_user, scorer, weights, _start, rows):
+def score_shard(photos, models, fold_by_user, scorer, weights, _start, rows, *, context=False):
     scores = np.zeros((len(rows), len(weights) + 1))
     for index, row in enumerate(rows):
         model, edge_models = models[0 if fold_by_user is None else fold_by_user[row.user_id]]
@@ -84,6 +103,8 @@ def score_shard(photos, models, fold_by_user, scorer, weights, _start, rows):
             _, vectors, original, first = candidates
             features, = crop_features(photo, (first,), vectors, model["colour"])
             final, features = advance(photo, first, features, vectors, model["colour"], edge_models)
+            if context:
+                features = add_context(photo, final, features, vectors, model["colour"])
         classifier = model["ranker"].predict_proba(original)[:, 1]
         predicted = np.clip(scorer.predict(features), 0.0, 1.0)
         chosen = (classifier[:, None] + predicted[:, None] * weights).argmax(axis=0)
@@ -92,7 +113,7 @@ def score_shard(photos, models, fold_by_user, scorer, weights, _start, rows):
     return {"scores": scores}
 
 
-def report(root, saved, prior, scores, tuning, weight, train_size, candidate_count):
+def report(root, saved, prior, scores, tuning, weight, train_size, candidate_count, context_reference=None):
     ids = [(row["image_id"], row["user_id"]) for row in saved]
     if ids != [(row["image_id"], row["user_id"]) for row in prior]:
         raise ValueError("The three-pass results use a different test manifest.")
@@ -100,6 +121,14 @@ def report(root, saved, prior, scores, tuning, weight, train_size, candidate_cou
     np.testing.assert_allclose(scores[:, [0, -1]], expected, atol=1e-12, rtol=1e-10)
     users = [row["user_id"] for row in saved]
     columns = ("current", "blend", "best_available")
+    if context_reference is not None:
+        reference_rows = load_predictions(context_reference / "predictions.csv")
+        if ids != [(row["image_id"], row["user_id"]) for row in reference_rows]:
+            raise ValueError("The tight-crop baseline uses a different test manifest.")
+        reference = np.asarray([[float(row[key]) for key in columns] for row in reference_rows])
+        np.testing.assert_allclose(scores[:, [0, -1]], reference[:, [0, -1]], atol=1e-12, rtol=1e-10)
+        scores = np.column_stack((scores[:, 0], reference[:, 1], scores[:, 1:]))
+        columns = ("current", "tight_crop_blend", "context_blend", "best_available")
     metrics = {
         "scorer_training_photos": train_size,
         "scorer_training_candidates": candidate_count,
@@ -112,7 +141,7 @@ def report(root, saved, prior, scores, tuning, weight, train_size, candidate_cou
         "test_photos": len(saved),
         "test_users": len(set(users)),
         **{key: summarize(values) for key, values in zip(columns, scores.T, strict=True)},
-        "mean_iou_gain_ci_95_by_user": mean_gain_interval(scores[:, 1] - scores[:, 0], users, SEED),
+        "mean_iou_gain_ci_95_by_user": mean_gain_interval(scores[:, -2] - scores[:, -3], users, SEED),
     }
     temp = root / "predictions.csv.tmp"
     with temp.open("w", encoding="utf-8", newline="") as stream:
@@ -171,6 +200,18 @@ def run(args):
         ],
         "training_photos": len(training), "tuning_photos": len(tuning), "weights": list(WEIGHTS),
     }
+    reference = args.context_reference if args.context else None
+    if reference is not None:
+        if json.loads((reference / "run.json").read_text()) != config:
+            raise ValueError("The tight-crop run used different input models, photos, or weight grid.")
+        config |= {
+            "context_scale": CONTEXT_SCALE,
+            "tight_predictions_sha256": digest(reference / "predictions.csv"),
+            "tight_fold_sha256": [
+                digest(reference / f"third_pass_fold_{fold + 1}" / f"{edge}.joblib")
+                for fold in range(3) for edge in EDGES
+            ],
+        }
     checkpoint = root / "run.json"
     if checkpoint.exists() and json.loads(checkpoint.read_text()) != config:
         raise ValueError("The saved reranking checkpoints belong to a different run.")
@@ -178,12 +219,15 @@ def run(args):
     folds = person_fold_assignments(train, SEED)
     fold_by_user = {row.user_id: int(fold) for row, fold in zip(train, folds, strict=True)}
     third_shards = [third / "training" / f"{start:06d}.npz" for start in range(0, len(train), SHARD_PHOTOS)]
-    targets, owners = (read_arrays(third_shards, key) for key in ("targets", "owners"))
-    with threadpool_limits(limits=args.workers, user_api="openmp"):
-        fold_third = tuple(
-            fit_edge_models(root / f"third_pass_fold_{fold + 1}", third_shards, targets, folds[owners] != fold)
-            for fold in range(3)
-        )
+    if reference is not None:
+        fold_third = tuple(load_edges(reference / f"third_pass_fold_{fold + 1}") for fold in range(3))
+    else:
+        targets, owners = (read_arrays(third_shards, key) for key in ("targets", "owners"))
+        with threadpool_limits(limits=args.workers, user_api="openmp"):
+            fold_third = tuple(
+                fit_edge_models(root / f"third_pass_fold_{fold + 1}", third_shards, targets, folds[owners] != fold)
+                for fold in range(3)
+            )
     full_model = joblib.load(model_path)
     detectors = joblib.load(detector_path)
     fold_models = tuple(
@@ -197,12 +241,13 @@ def run(args):
     photos = args.data_dir / "photos/train"
     shards = feature_shards(root, "training", training, args.workers, partial(
         training_shard, full / "candidates", crops / "training", reused, photos, full_model["colour"], folds, fold_models,
+        context_reference=reference,
     ))
     targets, weights = (read_arrays(shards, key) for key in ("targets", "weights"))
     with threadpool_limits(limits=args.workers, user_api="openmp"):
         scorer = fit_scorer(root, "final_crop", shards, targets, weights)
     tuning_shards = feature_shards(root, "tuning", tuning, args.workers, partial(
-        score_shard, photos, fold_models, fold_by_user, scorer, np.asarray(WEIGHTS),
+        score_shard, photos, fold_models, fold_by_user, scorer, np.asarray(WEIGHTS), context=args.context,
     ))
     tuning_scores = read_arrays(tuning_shards, "scores")
     weight = WEIGHTS[int(tuning_scores[:, :-1].mean(axis=0).argmax())]
@@ -212,19 +257,28 @@ def run(args):
     test_rows = [by_id[row["image_id"]] for row in saved]
     inference = ((full_model, (load_edges(second), load_edges(third))),)
     test_shards = feature_shards(root, "test", test_rows, args.workers, partial(
-        score_shard, photos, inference, None, scorer, np.asarray((0.0, weight)),
+        score_shard, photos, inference, None, scorer, np.asarray((0.0, weight)), context=args.context,
     ))
     report(root, saved, load_predictions(third / "predictions.csv"), read_arrays(test_shards, "scores"),
-           tuning_scores, weight, len(training), len(targets))
+           tuning_scores, weight, len(training), len(targets), context_reference=reference)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--artifacts", type=Path, default=Path("artifacts"))
-    parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_a_final_crop_blend"))
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--context", action="store_true", help="Add features from a 2× crop around the final box.")
+    parser.add_argument("--context-reference", type=Path)
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
+    if args.output_dir is None:
+        name = "track_a_final_crop_context" if args.context else "track_a_final_crop_blend"
+        args.output_dir = args.artifacts / name
+    if args.context_reference is None:
+        args.context_reference = args.artifacts / "track_a_final_crop_blend"
+    if args.context and args.output_dir.resolve() == args.context_reference.resolve():
+        parser.error("Use a separate output directory from the tight-crop baseline.")
     if args.workers < 1:
         parser.error("The number of workers must be positive.")
     if (args.output_dir / "run.json").exists() and "three_pass" not in json.loads((args.output_dir / "run.json").read_text()):

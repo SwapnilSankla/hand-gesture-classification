@@ -485,6 +485,23 @@ Use 1,000 photos from other training users to tune the weight in `classifier pro
 
 The final-crop regressor trained on 689,012 candidates. The tuning set selected a weight of 2, raising tuning mean IoU from 0.4881 to 0.5317. On the test set, 147 photos moved above the threshold and 108 fell below it. The paired 95% user-bootstrap interval for the mean-IoU gain was +0.0117 to +0.0320. Best available mean IoU remained 0.7511 because both scorers used the same boxes.
 
+#### Add context around the final crop
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_final_crop_blend --context
+```
+
+Append 441 HOG features and three colour and contour cues from a crop centred on the final box with twice its width and height, clipped to the image. Keep the previous 452 features and fit the same regressor with the same candidate weights and final IoU targets. The run reuses the fold refiners and checks the original features, weights, and targets against the tight-crop training cache.
+
+Choose the blend weight using the same nine settings on the same 1,000 tuning photos. Compare with the saved tight-crop blend on the same 2,000 test photos. The detector, proposals, and all three refinement passes are fixed. Checkpoints and paired scores are in `artifacts/track_a_final_crop_context/`.
+
+| Scorer on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Tight-crop blend | 0.5207 | 62.30% (1,246/2,000) |
+| Tight crop plus 2× context | **0.5586** | **67.55% (1,351/2,000)** |
+
+Both scorers selected a blend weight of 2. The context features raised mean IoU by 0.0379, with a paired 95% user-bootstrap interval of +0.0283 to +0.0471. Of the photos that changed sides of the threshold, 165 moved above it and 60 fell below it. Best available mean IoU remained 0.7511.
+
 ## Track B baseline
 
 ### 1. Prepare the data
