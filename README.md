@@ -677,6 +677,15 @@ Start with the completed full-data run. Keep its detector, proposal settings, re
 
 Of the 30,000 training photos, 29,981 yielded candidates, for a total of 2,108,639 boxes. The larger reranker recovered 65 test misses and lost 54 hits. Its mean-IoU gain was +0.0025, with a paired 95% user-bootstrap interval of −0.0031 to +0.0080. Best available mean IoU remained 0.7958. Among the larger model's 468 misses at IoU ≥ 0.5, 388 had a qualifying box available.
 
+#### Compare final-box selection rules
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_boosted_rerank \
+  --full-training --reranker-training-photos 30000 --selection-trials
+```
+
+Start with the completed 30,000-photo reranker. Cache the refined boxes and both trained scores once per photo. Compare a shallow tree that selects a blend weight, a geometric vote from boxes derived from distinct detector windows, and a learned correction on the top 20 boxes. Train and score the learned rules in person-grouped folds within the same 1,000 tuning photos. Select settings by tuning mean IoU and fit the chosen learned rules on all tuning photos before applying them to the 2,000 test photos. The default command checks that the fixed blend and the best available IoU match the saved reranker per photo. Add `--tune-only` to measure the tuning results without scoring the test set. Checkpoints and paired results are in the completed run's `selection_trials/` directory.
+
 ## Track B baseline
 
 ### 1. Prepare the data

@@ -25,6 +25,7 @@ from .rerank_track_a import person_fold_assignments
 from .rerank_track_a_rectangles import load_predictions
 from .train_track_a_full import SHARD_PHOTOS, SEED, feature_shards, fit_ranker, mine_ranker_negatives, save_json, saved_test_rows
 from .track_a_expanded_window_bank import expanded_window_shard
+from .track_a_selection_trials import selection_trial
 
 
 def cache_files(folder):
@@ -290,6 +291,9 @@ def run(args):
     if args.detector_score_blend:
         detector_score_trial(root, saved, rows, tuning, test_args, tune_args, args.workers, args.tune_only)
         return
+    if args.selection_trials:
+        selection_trial(root, saved, rows, tuning, test_args, tune_args, args.workers, args.tune_only)
+        return
     tune_files = feature_shards(root, "tuning", tuning, args.workers, partial(
         score_batch, *tune_args, np.asarray(WEIGHTS),
     ))
@@ -327,7 +331,8 @@ def main():
     parser.add_argument("--prepare-only", action="store_true", help="Stop after caching the additional detector windows.")
     parser.add_argument("--external-memory", action="store_true", help="Keep the full detector's quantized matrix on disk.")
     parser.add_argument("--detector-score-blend", action="store_true", help="Evaluate adding the boosted detector's rank to the saved blend.")
-    parser.add_argument("--tune-only", action="store_true", help="Choose a detector-score weight without evaluating the test photos.")
+    parser.add_argument("--selection-trials", action="store_true", help="Compare final-box rules on the completed expanded reranker.")
+    parser.add_argument("--tune-only", action="store_true", help="Tune the comparison without evaluating the test photos.")
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
     if args.reranker_training_photos < TRAIN_PHOTOS:
@@ -350,8 +355,10 @@ def main():
         parser.error("Use a separate output directory for the full-data run.")
     if args.detector_score_blend and not (args.output_dir / "metrics.json").exists():
         parser.error("Complete the corresponding boosted blend before running this comparison.")
-    if args.tune_only and not args.detector_score_blend:
-        parser.error("--tune-only requires --detector-score-blend.")
+    if args.selection_trials and (not expanded_reranker or not (args.output_dir / "metrics.json").is_file()):
+        parser.error("--selection-trials requires a completed expanded reranker.")
+    if args.tune_only and not (args.detector_score_blend or args.selection_trials):
+        parser.error("--tune-only requires a score comparison mode.")
     if args.workers < 1:
         parser.error("The number of workers must be positive.")
     args.output_dir.mkdir(parents=True, exist_ok=True)

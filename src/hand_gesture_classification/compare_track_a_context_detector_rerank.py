@@ -134,29 +134,35 @@ def candidate_shard(photos, detectors, folds, settings, colour, refiners, start,
     }
 
 
+def scored_candidates(photos, detector, settings, colour, refiner, ranker, context, row):
+    with Image.open(image_path(photos, row)) as photo:
+        selected_detector = detector[row.user_id] if isinstance(detector, dict) else detector
+        windows = shortlist(photo, selected_detector, settings)
+        if not windows:
+            return None
+        square = ranking_features(windows, photo.size, settings["hog_grid"])
+        boxes = np.asarray([window.box for window in windows]) / (*photo.size, *photo.size)
+        raw, vectors, original, _ = expanded_candidates(photo, boxes, square, colour)
+        first, edges = refiner if isinstance(refiner, tuple) else refiner[row.user_id]
+        initial = refine_boxes(raw, vectors, first)
+        appearance, = crop_features(photo, (initial,), vectors, colour)
+        final, appearance = advance(photo, initial, appearance, vectors, colour, edges)
+        appearance = add_context(photo, final, appearance, vectors, colour)
+    return final, vectors[:, -8], vectors[:, -6], ranker.predict_proba(original)[:, 1], np.clip(context.predict(appearance), 0, 1)
+
+
 def score_batch(photos, detector, settings, colour, refiner, ranker, context, weights, _start, rows, *, fixed_blend=None):
     scores = np.zeros((len(rows), len(weights) + 1))
     for index, row in enumerate(rows):
-        with Image.open(image_path(photos, row)) as photo:
-            selected_detector = detector[row.user_id] if isinstance(detector, dict) else detector
-            windows = shortlist(photo, selected_detector, settings)
-            if not windows:
-                continue
-            square = ranking_features(windows, photo.size, settings["hog_grid"])
-            boxes = np.asarray([window.box for window in windows]) / (*photo.size, *photo.size)
-            raw, vectors, original, _ = expanded_candidates(photo, boxes, square, colour)
-            first, edges = refiner if isinstance(refiner, tuple) else refiner[row.user_id]
-            initial = refine_boxes(raw, vectors, first)
-            appearance, = crop_features(photo, (initial,), vectors, colour)
-            final, appearance = advance(photo, initial, appearance, vectors, colour, edges)
-            appearance = add_context(photo, final, appearance, vectors, colour)
-        hog_scores = ranker.predict_proba(original)[:, 1]
-        predicted = np.clip(context.predict(appearance), 0, 1)
+        candidates = scored_candidates(photos, detector, settings, colour, refiner, ranker, context, row)
+        if candidates is None:
+            continue
+        final, detector_margins, _, hog_scores, predicted = candidates
         if fixed_blend is None:
             scores_by_box = hog_scores[:, None] + predicted[:, None] * weights
         else:
             existing = hog_scores + fixed_blend * predicted
-            detector_rank = (rankdata(vectors[:, -8], method="average") - 1) / max(1, len(vectors) - 1)
+            detector_rank = (rankdata(detector_margins, method="average") - 1) / max(1, len(detector_margins) - 1)
             scores_by_box = existing[:, None] + detector_rank[:, None] * weights
         selected = scores_by_box.argmax(axis=0)
         overlaps = ious_for_boxes(final, truth_corners(np.asarray(row.box)))
