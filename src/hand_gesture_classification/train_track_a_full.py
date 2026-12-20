@@ -136,13 +136,13 @@ def svm_blocks(
 
 def fit_detector(
     path: Path, base: list[Path], negatives: list[Path], folds: np.ndarray, model: int,
-    initial: LinearSVC | None,
+    initial: LinearSVC | None, feature_count: int | None = None,
 ) -> LinearSVC:
     if path.is_file():
         print(f"Resuming with {path.name}.", flush=True)
         return joblib.load(path)
     with np.load(base[0]) as shard:
-        width = shard["features"].shape[1]
+        width = feature_count or shard["features"].shape[1]
     counts = np.zeros(2, dtype=np.int64)
     for _, labels, include in svm_blocks(base, negatives, folds, model):
         counts += np.bincount((labels[include] > 0).astype(np.intp), minlength=2)
@@ -160,7 +160,7 @@ def fit_detector(
         for shard, labels, include in svm_blocks(base, negatives, folds, model):
             if not labels.size:
                 continue
-            features = shard["features"]
+            features = shard["features"][:, :width]
             margin = features @ coeff[:-1] + coeff[-1]
             residual = np.maximum(0, 1 - labels * margin)
             weights = weight[(labels > 0).astype(np.intp)] * include

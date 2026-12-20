@@ -570,6 +570,26 @@ Turn the pairwise output into a within-photo percentile and add it to the frozen
 
 The pairwise model trained on 689,012 candidates. Tuning selected a pairwise weight of 1, raising tuning mean IoU from 0.5526 to 0.5624. On the test set, 39 photos moved above the threshold and 38 moved below it. The paired 95% user-bootstrap interval for the mean-IoU change was −0.0023 to +0.0079. Best available mean IoU remained 0.7511.
 
+#### Compare initial HOG detectors with and without 2× context
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_detector_context
+```
+
+Run a matched 10,000-photo detector pilot. Both arms use the same padded and scanner-aligned positives, random backgrounds, and regularized balanced linear SVM with `C=0.01`. Mine up to three false positives per preliminary detector per photo, take the union, and give both final fits those same negatives. The context detector adds 54 features to HOG. It pools YCbCr, horizontal and vertical edge strength, and gradient magnitude over a 3×3 grid in a neighbourhood twice the window size.
+
+Use the same window grid, positive-margin filter, NMS at 0.5, and top-50 shortlist. Report top-1, top-5, and top-50 recall at IoU ≥ 0.5 on the same 2,000 held-out photos. For the refined-box diagnostic, expand both shortlists with the same rectangle variants and apply the three frozen HOG refiners to every candidate. Measure the best box using annotations and report threshold recoveries and losses. Checkpoints and paired scores are in `artifacts/track_a_detector_context/`.
+
+| Metric on the same 2,000 test photos | HOG | HOG + 2× context |
+| --- | ---: | ---: |
+| Top-1 recall at IoU ≥ 0.5 | 15.50% (310/2,000) | **24.35% (487/2,000)** |
+| Top-5 recall at IoU ≥ 0.5 | 35.00% (700/2,000) | **49.45% (989/2,000)** |
+| Top-50 recall at IoU ≥ 0.5 | 75.70% (1,514/2,000) | **84.65% (1,693/2,000)** |
+| Best refined mean IoU | 0.7475 | **0.7737** |
+| Photos with a refined candidate at IoU ≥ 0.5 | 90.75% (1,815/2,000) | **93.30% (1,866/2,000)** |
+
+Both fits used the same 137,534 initial windows and 39,785 mined windows. At top 50, context recovered 252 photos and lost 73. After refinement it recovered 100 and lost 49. Best refined mean IoU rose by 0.0262, with a paired 95% user-bootstrap interval of +0.0207 to +0.0318. The context pilot also recovered 99 of the 184 misses from the saved full-data HOG shortlist. These results measure the candidate pool using annotations.
+
 ## Track B baseline
 
 ### 1. Prepare the data

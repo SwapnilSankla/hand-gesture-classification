@@ -126,6 +126,11 @@ def nearby_grid_positions(center: float, level_size: int) -> range:
 
 def aligned_hand_features(photo: Image.Image, truth: Box) -> list[NDArray[np.float32]]:
     """Get HOG from up to three actual scanner windows overlapping the hand."""
+    return [window.features for window in aligned_hand_windows(photo, truth)]
+
+
+def aligned_hand_windows(photo: Image.Image, truth: Box) -> list[ScoredWindow]:
+    """Get up to three annotated positives on the actual scanner grid."""
     left, top, right, bottom = truth
     levels = list(image_pyramid(photo))
     candidates: list[tuple[float, int, int, int]] = []
@@ -141,12 +146,14 @@ def aligned_hand_features(photo: Image.Image, truth: Box) -> list[NDArray[np.flo
 
     vectors = []
     blocks_by_level: dict[int, NDArray[np.float32]] = {}
-    for _, index, x, y in nlargest(3, candidates, key=lambda item: item[0]):
+    for overlap, index, x, y in nlargest(3, candidates, key=lambda item: item[0]):
         if index not in blocks_by_level:
             blocks_by_level[index] = hog_blocks(levels[index])
         row, column = y // CELL_SIZE, x // CELL_SIZE
         blocks = blocks_by_level[index][row:row + BLOCKS_PER_WINDOW, column:column + BLOCKS_PER_WINDOW]
-        vectors.append(blocks.flatten())
+        level = levels[index]
+        box = window_box(x, y, photo.width / level.width, photo.height / level.height)
+        vectors.append(ScoredWindow(box, overlap, blocks.flatten()))
     return vectors
 
 
@@ -163,15 +170,11 @@ def scan_windows_for_models(
 ) -> Iterator[tuple[int, ScoredWindow]]:
     """Reuse a photo's HOG maps when scoring it with several detectors."""
     width, height = photo.size
-    step = STRIDE // CELL_SIZE
     parameters = [(model.coef_[0].astype(np.float32), np.float32(model.intercept_[0])) for model in models]
 
     for level in image_pyramid(photo):
         # Compute the HOG map once per scale so overlapping windows share blocks.
-        blocks = hog_blocks(level)
-        views = sliding_window_view(blocks, (BLOCKS_PER_WINDOW, BLOCKS_PER_WINDOW), axis=(0, 1))
-        windows = np.moveaxis(views[::step, ::step], (-2, -1), (2, 3))
-        features = windows.reshape(*windows.shape[:2], -1)
+        features = scanner_hog(level)
         scale_x, scale_y = width / level.width, height / level.height
         for index, (weights, intercept) in enumerate(parameters):
             scores = np.einsum("ijk,k->ij", features, weights) + intercept
@@ -183,6 +186,14 @@ def scan_windows_for_models(
                 x, y = int(column) * STRIDE, int(row) * STRIDE
                 box = window_box(x, y, scale_x, scale_y)
                 yield index, ScoredWindow(box, float(scores[row, column]), features[row, column])
+
+
+def scanner_hog(level: Image.Image) -> NDArray[np.float32]:
+    step = STRIDE // CELL_SIZE
+    blocks = hog_blocks(level)
+    views = sliding_window_view(blocks, (BLOCKS_PER_WINDOW, BLOCKS_PER_WINDOW), axis=(0, 1))
+    windows = np.moveaxis(views[::step, ::step], (-2, -1), (2, 3))
+    return windows.reshape(*windows.shape[:2], -1)
 
 
 def non_maximum_suppression(
