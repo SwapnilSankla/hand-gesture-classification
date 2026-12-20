@@ -88,8 +88,8 @@ def scan(photo, models, context):
     return windows
 
 
-def initial_shard(photos, start, rows):
-    banks, labels = [], []
+def initial_shard(photos, start, rows, *, keep_owners=False):
+    banks, labels, owners = [], [], []
     for index, row in enumerate(rows, start=start):
         with Image.open(image_path(photos, row)) as photo:
             truth = normalized_box_to_pixels(row.box, photo.size)
@@ -102,10 +102,23 @@ def initial_shard(photos, start, rows):
             appearance = ContextMap(photo).features(np.asarray(boxes))
         banks.append(np.column_stack((np.stack(hog), appearance)))
         labels.extend([1, *([0] * len(backgrounds)), *([1] * len(aligned))])
+        owners.extend([index if keep_owners else 0] * len(hog))
     return {
         "features": np.concatenate(banks), "labels": np.asarray(labels, dtype=np.int8),
-        "owners": np.zeros(len(labels), dtype=np.int32),
+        "owners": np.asarray(owners, dtype=np.int32),
     }
+
+
+def negative_bank(window_sets, context, truth):
+    unique = {}
+    for windows in window_sets:
+        overlaps = ious_for_boxes(np.asarray([w.box for w in windows]).reshape(-1, 4), truth)
+        negatives = (window for window, iou in zip(windows, overlaps, strict=True) if iou < 0.1)
+        for window in non_maximum_suppression(negatives, limit=3):
+            unique[window.box] = window.features
+    if not unique:
+        return np.empty((0, FEATURE_WIDTH), dtype=np.float32)
+    return np.column_stack((np.stack(list(unique.values())), context.features(np.asarray(list(unique)))))
 
 
 def negative_shard(photos, models, _start, rows):
@@ -114,14 +127,7 @@ def negative_shard(photos, models, _start, rows):
         with Image.open(image_path(photos, row)) as photo:
             context = ContextMap(photo)
             truth = truth_corners(np.asarray(row.box)) * (*photo.size, *photo.size)
-            unique = {}
-            for windows in scan(photo, models, context):
-                overlaps = ious_for_boxes(np.asarray([w.box for w in windows]).reshape(-1, 4), truth)
-                negatives = (window for window, iou in zip(windows, overlaps, strict=True) if iou < 0.1)
-                for window in non_maximum_suppression(negatives, limit=3):
-                    unique[window.box] = window.features
-            if unique:
-                banks.append(np.column_stack((np.stack(list(unique.values())), context.features(np.asarray(list(unique))))))
+            banks.append(negative_bank(scan(photo, models, context), context, truth))
     features = np.concatenate(banks) if banks else np.empty((0, FEATURE_WIDTH), dtype=np.float32)
     return {
         "features": features, "labels": np.full(len(features), -1, dtype=np.int8),

@@ -590,6 +590,23 @@ Use the same window grid, positive-margin filter, NMS at 0.5, and top-50 shortli
 
 Both fits used the same 137,534 initial windows and 39,785 mined windows. At top 50, context recovered 252 photos and lost 73. After refinement it recovered 100 and lost 49. Best refined mean IoU rose by 0.0262, with a paired 95% user-bootstrap interval of +0.0207 to +0.0318. The context pilot also recovered 99 of the 184 misses from the saved full-data HOG shortlist. These results measure the candidate pool using annotations.
 
+#### Refit the reranker for the initial context detector
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_context_detector_rerank
+```
+
+Fit the 2× context detector on the other person folds for each of the same 10,000 detector-pilot training photos. Each fold repeats the pilot's shared hard-negative mining procedure with preliminary HOG and context models. Generate training candidates with the held-out detector and the saved fold refiners. Refit the threshold classifier, including its held-out hard-negative weights, and the final-box IoU scorer with tight and 2× features.
+
+Choose the blend weight on 1,000 photos from training users absent from the detector and reranker fit. Keep the saved context detector and all three full-data refiners fixed for testing. Compare against the saved 2× context blend on the same 2,000 test photos and check that the best available box scores match the detector pilot. Checkpoints and paired scores are in `artifacts/track_a_context_detector_rerank/`.
+
+| Pipeline on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Best available mean IoU |
+| --- | ---: | ---: | ---: |
+| HOG detector + existing 2× context blend | 0.5586 | 67.55% (1,351/2,000) | 0.7511 |
+| HOG + 2× detector context + refitted blend | **0.5817** | **71.85% (1,437/2,000)** | **0.7737** |
+
+The new ranking models trained on 703,801 candidates. The tuning set selected a blend weight of 2. On test, mean IoU rose by 0.0231, with a paired 95% user-bootstrap interval of +0.0137 to +0.0330. Of the photos that crossed IoU 0.5, 184 moved above it and 98 fell below it. The best available candidates matched the detector pilot per photo.
+
 ## Track B baseline
 
 ### 1. Prepare the data
