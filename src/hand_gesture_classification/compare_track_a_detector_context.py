@@ -68,14 +68,19 @@ class ContextMap:
         return means.reshape(len(boxes), CONTEXT_GRID ** 2 * CONTEXT_CHANNELS).astype(np.float32)
 
 
-def scan(photo, models, context):
-    windows = [[] for _ in models]
+def scanner_context_levels(photo, context):
     for level in image_pyramid(photo):
         hog = scanner_hog(level)
         sy, sx = np.indices(hog.shape[:2]) * STRIDE
         scale_x, scale_y = photo.width / level.width, photo.height / level.height
         boxes = np.stack((sx * scale_x, sy * scale_y, (sx + WINDOW_SIZE) * scale_x, (sy + WINDOW_SIZE) * scale_y), axis=-1)
         local = context.features(boxes.reshape(-1, 4)).reshape(*hog.shape[:2], FEATURE_WIDTH - HOG_WIDTH)
+        yield hog, local, scale_x, scale_y
+
+
+def scan(photo, models, context):
+    windows = [[] for _ in models]
+    for hog, local, scale_x, scale_y in scanner_context_levels(photo, context):
         for index, model in enumerate(models):
             coefficients = model.coef_[0].astype(np.float32)
             score = np.einsum("ijk,k->ij", hog, coefficients[:HOG_WIDTH]) + np.float32(model.intercept_[0])

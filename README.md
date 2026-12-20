@@ -607,6 +607,27 @@ Choose the blend weight on 1,000 photos from training users absent from the dete
 
 The new ranking models trained on 703,801 candidates. The tuning set selected a blend weight of 2. On test, mean IoU rose by 0.0231, with a paired 95% user-bootstrap interval of +0.0137 to +0.0330. Of the photos that crossed IoU 0.5, 184 moved above it and 98 fell below it. The best available candidates matched the detector pilot per photo.
 
+#### Compare boosted trees with the context SVM
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_boosted_detector
+```
+
+Train a 200-tree XGBoost classifier on the same 177,319 contextual windows and balanced class weights as the SVM. Use the same HOG and 2× features, window grid, positive-margin filter, NMS, and top-50 shortlist. Apply the frozen three-pass refiner and compare its best available box using annotations. The refiner receives each detector's own margins, so this also checks how the existing box models transfer to boosted scores.
+
+Record scan time per photo, including feature extraction, scoring, and NMS, with image decoding and box refinement excluded. Alternate detector order and run both on the same Mac with the same worker count. Predictions and checkpoints are in `artifacts/track_a_boosted_detector/`.
+
+| Metric on the same 2,000 test photos | Context SVM | Boosted context detector |
+| --- | ---: | ---: |
+| Top-1 recall at IoU ≥ 0.5 | 24.35% | **41.55%** |
+| Top-5 recall at IoU ≥ 0.5 | 49.45% | **68.65%** |
+| Top-50 recall at IoU ≥ 0.5 | 84.65% | **89.95%** |
+| Best refined mean IoU | 0.7737 | **0.7914** |
+| Photos with a refined candidate at IoU ≥ 0.5 | 93.30% (1,866/2,000) | **95.25% (1,905/2,000)** |
+| Median scan time | **195 ms** | 213 ms |
+
+Boosting recovered 182 top-50 square-window misses and lost 76 previous hits. After refinement, it recovered 77 photos and lost 38. The paired 95% user-bootstrap interval for the best refined mean-IoU gain was +0.0124 to +0.0230. Median scan time rose by about 17 ms on the six-worker Mac run. The best available box uses the annotations to choose a candidate.
+
 ## Track B baseline
 
 ### 1. Prepare the data
