@@ -686,6 +686,17 @@ uv run --locked python -m hand_gesture_classification.compare_track_a_boosted_re
 
 Start with the completed 30,000-photo reranker. Cache the refined boxes and both trained scores once per photo. Compare a shallow tree that selects a blend weight, a geometric vote from boxes derived from distinct detector windows, and a learned correction on the top 20 boxes. Train and score the learned rules in person-grouped folds within the same 1,000 tuning photos. Select settings by tuning mean IoU and fit the chosen learned rules on all tuning photos before applying them to the 2,000 test photos. The default command checks that the fixed blend and the best available IoU match the saved reranker per photo. Add `--tune-only` to measure the tuning results without scoring the test set. Checkpoints and paired results are in the completed run's `selection_trials/` directory.
 
+On the tuning photos, using the annotations to pick among blend weights 1, 2, and 4 would yield 0.6380 mean IoU, compared with 0.6128 for the fixed weight of 2. It would recover 32 additional overlaps at IoU ≥ 0.5. The adaptive tree's held-out tuning score was 0.6126. The geometric vote peaked at the top of the initial weight grid, so the search added 0.6, 0.8, and 1.2 before scoring the test photos.
+
+| Selection rule | Tuning mean IoU | Test mean IoU | Test share at IoU ≥ 0.5 | Misses recovered | Hits lost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixed blend | 0.6128 | 0.6172 | 76.60% | | |
+| Adaptive blend weight | 0.6126 | 0.6160 | 76.40% | 7 | 11 |
+| Geometric vote | **0.6194** | **0.6231** | **77.20%** | 50 | 38 |
+| Learned score correction | 0.6162 | 0.6191 | 76.70% | 9 | 7 |
+
+The geometric vote added 0.0059 mean IoU over the fixed blend on the test photos, with a paired 95% user-bootstrap interval of +0.0007 to +0.0112. Test best available mean IoU remained 0.7958. The vote uses mean overlap with up to five proposals from different seed windows and adds it to the blend score with the tuning-selected weight of 1.2.
+
 ## Track B baseline
 
 ### 1. Prepare the data
