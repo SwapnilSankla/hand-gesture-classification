@@ -468,6 +468,23 @@ On the same 2,000 test photos, use the saved first and second passes and keep th
 
 The third-pass regressors trained on 773,968 two-pass boxes from 61,985 photos. The third pass moved 29 selected boxes above the threshold and six below it. The paired 95% user-bootstrap interval for the selected mean-IoU gain was +0.0168 to +0.0198. Best available mean IoU rose by 0.0223, and 1,816 photos had a candidate at IoU ≥ 0.5, up from 1,798.
 
+#### Blend the current classifier with final-crop IoU
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_final_crop_blend
+```
+
+Train an IoU regressor on cached proposals from 10,000 training photos. Generate the final boxes with person-held-out copies of all three refinement passes and compute HOG and colour features around the final box. The target is its IoU with the annotated box.
+
+Use 1,000 photos from other training users to tune the weight in `classifier probability + weight × predicted final IoU`. Use the held-out detector, classifier, and refiners to score tuning photos. Freeze the chosen weight before evaluating the same 2,000 test photos with the saved detector, proposals, and refiners. The test checks that the classifier baseline and best available box IoUs match the saved three-pass run. Checkpoints and paired scores are in `artifacts/track_a_final_crop_blend/`.
+
+| Scoring the same three-pass boxes on 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Current classifier | 0.4990 | 60.35% (1,207/2,000) |
+| Classifier probability + 2 × predicted final IoU | **0.5207** | **62.30% (1,246/2,000)** |
+
+The final-crop regressor trained on 689,012 candidates. The tuning set selected a weight of 2, raising tuning mean IoU from 0.4881 to 0.5317. On the test set, 147 photos moved above the threshold and 108 fell below it. The paired 95% user-bootstrap interval for the mean-IoU gain was +0.0117 to +0.0320. Best available mean IoU remained 0.7511 because both scorers used the same boxes.
+
 ## Track B baseline
 
 ### 1. Prepare the data
