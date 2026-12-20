@@ -745,6 +745,16 @@ On the 1,000 tuning photos, the best fused alternative was available at a mean I
 
 Rescoring changed 327 winners and reduced mean IoU by 0.0034, with a paired 95% user-bootstrap interval for the change of −0.0063 to −0.0009. The best of the five fused boxes had 0.6865 mean IoU when chosen using the annotations. Retain fusion of the geometric vote's winner as the reference.
 
+#### Train a boosted detector on direct rectangular windows
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_direct_rectangles
+```
+
+The detector scans aspect ratios 0.5, 0.67, 1, 1.5, and 2 on the existing image pyramid at an 8-pixel stride. Its handcrafted features pool YCbCr, gradient magnitude, and six unsigned gradient orientations over a 4×4 grid. The first 24 trees screen the dense windows, and the full booster scores the best 128 windows per scale and aspect ratio before nonmaximum suppression. Train on the original 10,000-photo sample and mine false positives from 768 eligible photos per detector. Fit separate detectors for the three person-held-out folds.
+
+Measure whether the first 5 and first 50 windows after nonmaximum suppression include a raw box at IoU ≥ 0.5 on the same 1,000 tuning photos. Compare to the 10,000-photo and 65,656-photo HOG boosters using the corresponding held-out detector for each person. Refit both reranker scores on new proposals for the same 10,000 training photos. Keep the existing refiners, geometric vote, and box fusion. Choose the blend on tuning and compare with the existing fusion pipeline on the same 2,000 person-held-out test photos. Checkpoints and predictions are in `artifacts/track_a_direct_rectangles/`.
+
 ## Track B baseline
 
 ### 1. Prepare the data

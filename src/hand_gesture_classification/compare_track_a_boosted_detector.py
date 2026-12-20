@@ -38,12 +38,13 @@ COLUMNS = ("top_1", "top_5", "top_50", "best_refined", "scan_ms")
 
 
 class WindowBatches(xgb.DataIter):
-    def __init__(self, paths, class_weights, folds=None, excluded=None, cache_prefix=None):
+    def __init__(self, paths, class_weights, folds=None, excluded=None, cache_prefix=None, feature_width=FEATURE_WIDTH):
         super().__init__(release_data=True, cache_prefix=cache_prefix)
         self.paths = paths
         self.class_weights = class_weights
         self.folds = folds
         self.excluded = excluded
+        self.feature_width = feature_width
         self.reset()
 
     def reset(self):
@@ -56,8 +57,8 @@ class WindowBatches(xgb.DataIter):
                 features = shard["features"][include]
                 labels = (shard["labels"][include] > 0).astype(np.uint8)
             self.index += 1
-            if features.shape != (len(labels), FEATURE_WIDTH):
-                raise ValueError("Cached window features do not match the contextual detector.")
+            if features.shape != (len(labels), self.feature_width):
+                raise ValueError("Cached window features do not match the detector.")
             if len(labels):
                 input_data(data=features, label=labels, weight=self.class_weights[labels])
                 return True
@@ -76,13 +77,17 @@ def window_subset(shard, folds, excluded):
 
 
 class TrainingProgress(xgb.callback.TrainingCallback):
+    def __init__(self, rounds=ROUNDS):
+        self.rounds = rounds
+
     def after_iteration(self, model, epoch, evals_log):
         if (epoch + 1) % 50 == 0:
-            print(f"  Fitted {epoch + 1}/{ROUNDS} detector trees.", flush=True)
+            print(f"  Fitted {epoch + 1}/{self.rounds} detector trees.", flush=True)
         return False
 
 
-def fit_detector(path, files, workers, *, folds=None, excluded=None, external=False):
+def fit_detector(path, files, workers, *, folds=None, excluded=None, external=False,
+                 feature_width=FEATURE_WIDTH, rounds=ROUNDS):
     counts = np.zeros(2, dtype=np.int64)
     for file in files:
         with np.load(file) as shard:
@@ -94,11 +99,11 @@ def fit_detector(path, files, workers, *, folds=None, excluded=None, external=Fa
         print(f"Binning {counts.sum():,} balanced training windows for {path.name}.", flush=True)
         with TemporaryDirectory(dir=path.parent) as scratch:
             cache_prefix = str(Path(scratch) / "windows") if external else None
-            batches = WindowBatches(files, counts.sum() / (2 * counts), folds, excluded, cache_prefix)
+            batches = WindowBatches(files, counts.sum() / (2 * counts), folds, excluded, cache_prefix, feature_width)
             matrix_type = xgb.ExtMemQuantileDMatrix if external else xgb.QuantileDMatrix
             matrix = matrix_type(batches, max_bin=BOOST_PARAMS["max_bin"], nthread=workers)
             model = xgb.train(
-                BOOST_PARAMS | {"nthread": workers}, matrix, num_boost_round=ROUNDS, callbacks=[TrainingProgress()],
+                BOOST_PARAMS | {"nthread": workers}, matrix, num_boost_round=rounds, callbacks=[TrainingProgress(rounds)],
             )
             del matrix
         temp = path.with_name("boosted_detector.tmp.ubj")
