@@ -661,6 +661,15 @@ Run the flag against a completed boosted blend. Omit `--full-training` for the 1
 
 Tuning chose zero for the pilot (0.6071 mean IoU) and 0.0625 for the full-data detector (0.6081, up from 0.6065 with zero). The full-data setting had the highest tuning score and reached 0.6151 mean IoU and 76.05% at IoU ≥ 0.5 on the test set. The test gain in mean IoU was +0.0004, with a paired 95% user-bootstrap interval of −0.0005 to +0.0014. The original full-data blend remains the reference.
 
+#### Scale the reranker to 30,000 photos
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_boosted_rerank \
+  --full-training --reranker-training-photos 30000
+```
+
+Start with the completed full-data run. Keep its detector, proposal settings, refiners, and person folds fixed. Retain the original 10,000 reranker photos and add 20,000 photos from training users outside the existing tuning set. Reuse the reference's complete candidate batches and build new batches with the person-held-out models. Refit the classifier, its hard-negative miners, and the final-crop IoU scorer. Select the blend weight on the same 1,000 tuning photos and compare against the 10,000-photo reranker on the same 2,000 test photos. The report checks that the best available IoU matches the reference per photo and counts misses recovered and hits lost at IoU ≥ 0.5. Checkpoints, predictions, and metrics are saved in `artifacts/track_a_boosted_rerank_full_30000/`.
+
 ## Track B baseline
 
 ### 1. Prepare the data

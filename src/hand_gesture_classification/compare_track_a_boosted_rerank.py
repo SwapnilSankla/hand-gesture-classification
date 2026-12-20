@@ -23,7 +23,7 @@ from .compare_track_a_rerankers import mean_gain_interval, summarize
 from .data import read_annotations, split_by_person
 from .rerank_track_a import person_fold_assignments
 from .rerank_track_a_rectangles import load_predictions
-from .train_track_a_full import SEED, feature_shards, fit_ranker, mine_ranker_negatives, save_json, saved_test_rows
+from .train_track_a_full import SHARD_PHOTOS, SEED, feature_shards, fit_ranker, mine_ranker_negatives, save_json, saved_test_rows
 from .track_a_expanded_window_bank import expanded_window_shard
 
 
@@ -98,7 +98,8 @@ def detector_score_trial(root, saved, rows, tuning, test_args, tuning_args, work
     print(json.dumps(metrics, indent=2), flush=True)
 
 
-def write_report(root, saved, svm, scored, tuning, weight, boxes, detector_photos, detector_windows, prior=None):
+def write_report(root, saved, svm, scored, tuning, weight, boxes, detector_photos, detector_windows,
+                 prior=None, *, training_photos=TRAIN_PHOTOS, reference=None):
     ids = [(row["image_id"], row["user_id"]) for row in saved]
     if ids != [(row["image_id"], row["user_id"]) for row in svm]:
         raise ValueError("The saved context blend uses a different test manifest.")
@@ -107,7 +108,7 @@ def write_report(root, saved, svm, scored, tuning, weight, boxes, detector_photo
     users = [row["user_id"] for row in saved]
     metrics = {
         "detector_training_photos": detector_photos, "detector_training_windows": detector_windows,
-        "reranker_training_photos": TRAIN_PHOTOS, "reranker_training_candidates": boxes,
+        "reranker_training_photos": training_photos, "reranker_training_candidates": boxes,
         "tuning_photos": len(tuning), "test_photos": len(saved), "test_users": len(set(users)),
         "tuning_mean_iou": dict(zip(map(str, WEIGHTS), tuning[:, :-1].mean(axis=0).tolist(), strict=True)),
         "selected_weight": weight,
@@ -126,6 +127,21 @@ def write_report(root, saved, svm, scored, tuning, weight, boxes, detector_photo
         }
         columns = (*columns, "pilot_boosted_blend", "pilot_best_available")
         scores = np.column_stack((scores, small, small_best))
+    if reference is not None:
+        if ids != [(row["image_id"], row["user_id"]) for row in reference]:
+            raise ValueError("The full-detector reference uses a different test manifest.")
+        old, old_best = np.asarray([[float(row[key]) for key in ("boosted_blend", "best_available")]
+                                    for row in reference]).T
+        np.testing.assert_allclose(best, old_best, atol=1e-12, rtol=1e-10)
+        old_hits, new_hits = old >= 0.5, new >= 0.5
+        metrics |= {
+            "reference_reranker": summarize(old),
+            "mean_iou_vs_reference_ci_95_by_user": mean_gain_interval(new - old, users, SEED),
+            "reference_misses_recovered": int(np.sum(~old_hits & new_hits)),
+            "reference_hits_lost": int(np.sum(old_hits & ~new_hits)),
+        }
+        columns = (*columns, "reference_reranker")
+        scores = np.column_stack((scores, old))
     temp = root / "predictions.csv.tmp"
     with temp.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
@@ -169,7 +185,6 @@ def run(args):
     permutation = Random(SEED).sample(train, len(train))
     training_folds = person_fold_assignments(permutation, SEED)
     fold_by_user = {row.user_id: int(fold) for row, fold in zip(permutation, training_folds, strict=True)}
-    folds = np.asarray([fold_by_user[row.user_id] for row in training])
     people = {row.user_id for row in training}
     tuning = Random(SEED).sample([row for row in train if row.user_id not in people], TUNING_PHOTOS)
     settings_path = root / "run.json"
@@ -188,12 +203,43 @@ def run(args):
             "detector_training_photos": len(train),
             "frozen_miner_sha256": [digest(path) for pair in miner_paths for path in pair],
         }
+    reference = None
+    reusable = {}
+    if args.reranker_training_photos > TRAIN_PHOTOS:
+        reference = art / "track_a_boosted_rerank_full"
+        if json.loads((reference / "run.json").read_text()) != metadata:
+            raise ValueError("The saved full detector uses a different split or pipeline.")
+        detector_path = reference / "boosted_detector.ubj"
+        fold_paths = [reference / f"boosted_fold_{fold + 1}.ubj" for fold in range(3)]
+        tuning_people = {row.user_id for row in tuning}
+        original_ids = {row.image_id for row in training}
+        eligible = [row for row in permutation if row.user_id not in tuning_people and row.image_id not in original_ids]
+        needed = args.reranker_training_photos - len(training)
+        if needed > len(eligible):
+            raise ValueError(f"Only {len(training) + len(eligible):,} photos are eligible after excluding tuning users.")
+        training.extend(eligible[:needed])
+        metadata |= {
+            "training_photos": len(training),
+            "reference_predictions_sha256": digest(reference / "predictions.csv"),
+            "frozen_boosted_detectors_sha256": [digest(path) for path in (detector_path, *fold_paths)],
+        }
+        reusable = {start: reference / "candidates" / f"{start:06d}.npz"
+                    for start in range(0, TRAIN_PHOTOS - SHARD_PHOTOS + 1, SHARD_PHOTOS)}
+        if not all(path.is_file() for path in reusable.values()):
+            raise ValueError("The full-detector reference candidate cache is incomplete.")
+        print(f"Training the reranker on {len(training):,} photos while holding out all {len(tuning_people):,} tuning users.",
+              flush=True)
+    folds = np.asarray([fold_by_user[row.user_id] for row in training])
     if settings_path.exists() and json.loads(settings_path.read_text()) != metadata:
         raise ValueError("The saved blended-booster checkpoints belong to a different run.")
     save_json(settings_path, metadata)
     photos = args.data_dir / "photos/train"
     files = cache_files(svm / "detector_features") + cache_files(svm / "detector_negatives")
-    if args.full_training:
+    if reference is not None:
+        detector = load_detector(detector_path)
+        detectors = tuple(load_detector(path) for path in fold_paths)
+        detector_windows = json.loads((reference / "metrics.json").read_text())["detector_training_windows"]
+    elif args.full_training:
         pilot_ids = {row.image_id for row in training}
         extra = [row for row in permutation if row.image_id not in pilot_ids]
         expanded_folds = np.asarray([fold_by_user[row.user_id] for row in (*training, *extra)])
@@ -226,7 +272,7 @@ def run(args):
     )
     candidates = feature_shards(root, "candidates", training, args.workers, partial(
         candidate_shard, photos, detectors, folds, settings, colour, fold_refiners,
-    ))
+    ), reusable=reusable)
     rankers = tuple(fit_ranker(root, f"ranker_fold_{i + 1}", candidates, folds, i) for i in range(3))
     mined = mine_ranker_negatives(root, candidates, folds, rankers, args.workers)
     ranker = fit_ranker(root, "ranker", candidates, folds, mined=mined)
@@ -264,7 +310,9 @@ def run(args):
         np.testing.assert_allclose(scored[:, -1], [float(row["boosted_context_best_refined"]) for row in expected],
                                    atol=1e-12, rtol=1e-10)
     write_report(root, saved, load_predictions(svm / "predictions.csv"), scored, tune_scores,
-                 weight, len(targets), len(train) if args.full_training else TRAIN_PHOTOS, detector_windows, prior)
+                 weight, len(targets), len(train) if args.full_training else TRAIN_PHOTOS, detector_windows, prior,
+                 training_photos=len(training),
+                 reference=load_predictions(reference / "predictions.csv") if reference is not None else None)
 
 
 def main():
@@ -274,17 +322,28 @@ def main():
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--pilot-dir", type=Path)
     parser.add_argument("--full-training", action="store_true", help="Train the boosted detector on the complete split.")
+    parser.add_argument("--reranker-training-photos", type=int, default=TRAIN_PHOTOS,
+                        help="Extend the reranker sample using the completed full-data detector.")
     parser.add_argument("--prepare-only", action="store_true", help="Stop after caching the additional detector windows.")
     parser.add_argument("--external-memory", action="store_true", help="Keep the full detector's quantized matrix on disk.")
     parser.add_argument("--detector-score-blend", action="store_true", help="Evaluate adding the boosted detector's rank to the saved blend.")
     parser.add_argument("--tune-only", action="store_true", help="Choose a detector-score weight without evaluating the test photos.")
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
+    if args.reranker_training_photos < TRAIN_PHOTOS:
+        parser.error(f"The reranker needs at least {TRAIN_PHOTOS:,} photos.")
+    expanded_reranker = args.reranker_training_photos > TRAIN_PHOTOS
+    if expanded_reranker and (not args.full_training or args.prepare_only or args.detector_score_blend):
+        parser.error("The expanded reranker requires --full-training without other experiment modes.")
     if args.pilot_dir is None:
         args.pilot_dir = args.artifacts / "track_a_boosted_rerank"
     if args.output_dir is None:
         name = "track_a_boosted_rerank_full" if args.full_training else "track_a_boosted_rerank"
+        if expanded_reranker:
+            name += f"_{args.reranker_training_photos}"
         args.output_dir = args.artifacts / name
+    if expanded_reranker and args.output_dir.resolve() == (args.artifacts / "track_a_boosted_rerank_full").resolve():
+        parser.error("Use a separate output directory for the expanded reranker.")
     if args.prepare_only and not args.full_training:
         parser.error("--prepare-only requires --full-training.")
     if args.full_training and args.output_dir.resolve() == args.pilot_dir.resolve():
