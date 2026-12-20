@@ -697,6 +697,21 @@ On the tuning photos, using the annotations to pick among blend weights 1, 2, an
 
 The geometric vote added 0.0059 mean IoU over the fixed blend on the test photos, with a paired 95% user-bootstrap interval of +0.0007 to +0.0112. Test best available mean IoU remained 0.7958. The vote uses mean overlap with up to five proposals from different seed windows and adds it to the blend score with the tuning-selected weight of 1.2.
 
+#### Refine the geometric vote's winning box
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_vote_fusion
+```
+
+Start with the cached selection trial. Leave the detector, candidate boxes, and winning index fixed. Average the corners of the geometric vote's neighbors from distinct detector windows, weighting each by its IoU with the winner. The tuning grid includes zero movement. The 1,000 tuning photos selected a minimum neighbor IoU of 0.55 and movement halfway toward the weighted average, raising tuning mean IoU from 0.6194 to 0.6237.
+
+| Selection on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Geometric vote | 0.6231 | 77.20% (1,544/2,000) | 41.60% (832/2,000) |
+| Geometric vote + fusion | **0.6269** | **78.20% (1,564/2,000)** | **42.20% (844/2,000)** |
+
+Fusion gained 0.0038 mean IoU, with a paired 95% user-bootstrap interval of +0.0019 to +0.0057. At IoU ≥ 0.5 it recovered 40 misses and lost 20 hits. At IoU ≥ 0.75 it recovered 100 and lost 88. Per-photo boxes and scores are in the completed reranker's `vote_fusion/` directory.
+
 ## Track B baseline
 
 ### 1. Prepare the data

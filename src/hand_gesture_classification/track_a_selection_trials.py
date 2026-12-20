@@ -42,16 +42,24 @@ def cache_batch(score_args, _start, rows):
 
 def cache_photos(output, name, rows, score_args, workers):
     files = feature_shards(output, name, rows, workers, partial(cache_batch, score_args))
+    return read_cached_photos(files)
+
+
+def read_cached_photos(files):
     counts = read_arrays(files, "counts")
     return np.split(read_arrays(files, "candidates"), counts.cumsum()[:-1])
+
+
+def distinct_seed_voters(seeds, order):
+    _, first = np.unique(seeds[order], return_index=True)
+    return order[np.sort(first)[:5]]
 
 
 def photo_support(boxes, seeds, order):
     if len(boxes) == 1:
         return np.zeros(1)
     # Each seed contributes at most one of the best proposals to the vote.
-    _, first = np.unique(seeds[order], return_index=True)
-    voters = order[np.sort(first)[:5]]
+    voters = distinct_seed_voters(seeds, order)
     overlaps = np.column_stack([ious_for_boxes(boxes, boxes[voter]) for voter in voters])
     independent = seeds[:, None] != seeds[voters][None, :]
     return (overlaps * independent).sum(axis=1) / np.maximum(independent.sum(axis=1), 1)
