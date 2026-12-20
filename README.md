@@ -536,6 +536,23 @@ Measure the best available box on the same 2,000 test photos with raw contours a
 
 The same-budget raw contour variant recovered 23 of 184 HOG misses and lost four previously covered photos. Its best available mean IoU rose by 0.0063, with a paired 95% user-bootstrap interval of +0.0044 to +0.0083. It replaced about six rectangle candidates per photo on average within the existing budget of about 150.
 
+#### Train one reranker for HOG and raw contour boxes
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_mixed_reranker
+```
+
+Train on the same 10,000 photos used for the existing context scorer. Reuse held-out HOG crops, IoUs, and sampling weights. Generate raw contour proposals with a separate geometry ranker trained outside each photo's person fold. Apply the same replacement rule to the cached HOG rows, keeping all square windows and replacing the lowest-ranked rectangle variants.
+
+The regressor sees tight and 2× crop features, a contour flag, and separate score columns for HOG classifier probability and contour geometry predicted IoU. It learns the IoU of the final three-pass HOG box or the raw contour box and picks the highest predicted IoU. On the same 2,000 test photos, compare against the frozen context scorer and verify both shortlist ceilings. The output also counts contour picks and recoveries among the 23 photos where the original shortlist had no good box and the mixed shortlist did.
+
+| Reranker on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Best available mean IoU |
+| --- | ---: | ---: | ---: |
+| Existing 2× context blend on HOG | 0.5586 | 67.55% (1,351/2,000) | 0.7511 |
+| Mixed HOG and raw-contour IoU regressor | 0.5599 | 68.40% (1,368/2,000) | 0.7574 |
+
+The mixed scorer trained on 741,207 candidates, including 62,696 contours. It selected a contour on 21 test photos. Three of those picks reached IoU 0.5, including one of the 23 recoverable photos. The paired 95% user-bootstrap interval for the mean-IoU change was −0.0064 to +0.0092. Overall, 97 photos moved above the threshold and 80 moved below it.
+
 ## Track B baseline
 
 ### 1. Prepare the data

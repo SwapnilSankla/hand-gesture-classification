@@ -30,12 +30,16 @@ CSV_COLUMNS = (*METHODS, "hog_budget", "contours_added", "best_raw_contour", "be
 
 
 def select_contours(photo, settings, ranker, raw_hog, limit):
+    return ranked_contours(photo, settings, ranker, raw_hog, limit)[0]
+
+
+def ranked_contours(photo, settings, ranker, raw_hog, limit):
     candidates = contour_candidates(photo, settings)
     if limit <= 0 or not candidates:
-        return np.empty((0, 4))
+        return np.empty((0, 4)), np.empty(0)
     scores = ranker.predict([candidate.features for candidate in candidates])
     scale = np.array((*photo.size, *photo.size))
-    selected = []
+    selected, selected_scores = [], []
     for index in np.argsort(-scores, kind="stable"):
         box = np.asarray(candidates[index].box) / scale
         if np.any(ious_for_boxes(raw_hog, box) >= DUPLICATE_IOU):
@@ -43,9 +47,17 @@ def select_contours(photo, settings, ranker, raw_hog, limit):
         if selected and np.any(ious_for_boxes(np.asarray(selected), box) >= DUPLICATE_IOU):
             continue
         selected.append(box)
+        selected_scores.append(scores[index])
         if len(selected) == limit:
             break
-    return np.asarray(selected).reshape(-1, 4)
+    return np.asarray(selected).reshape(-1, 4), np.asarray(selected_scores)
+
+
+def retained_hog_indices(squares, rank, replacements):
+    if not replacements:
+        return np.arange(len(rank))
+    aspect_order = np.argsort(rank[squares:], kind="stable")
+    return np.r_[np.arange(squares), squares + aspect_order[:-replacements]]
 
 
 def contour_vectors(photo, boxes, square_boxes, square_vectors):
@@ -86,8 +98,7 @@ def score_batch(photos, model, edge_models, contour_settings, contour_ranker, _s
         raw_contour = refined_contour = 0.0
         mixed_hog = float(hog.max())
         if len(contours):
-            aspect_order = np.argsort(vectors[squares:budget, -6], kind="stable")
-            keep = np.r_[np.arange(squares), squares + aspect_order[:-len(contours)]]
+            keep = retained_hog_indices(squares, vectors[:budget, -6], len(contours))
             mixed_hog = float(hog[keep].max())
             raw_contour = float(ious_for_boxes(contours, truth).max())
             refined_contour = float(ious_for_boxes(final[budget:], truth).max())
