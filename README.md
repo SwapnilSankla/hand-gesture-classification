@@ -517,6 +517,25 @@ Keep the 896 tight and 2× features and append 84 from a crop four times as wide
 
 Both scorers selected a blend weight of 2. The 4× context gained 0.0007 mean IoU, with a paired 95% user-bootstrap interval of −0.0054 to +0.0069. Of the photos that crossed the threshold, 62 moved above it and 57 fell below it. Best available mean IoU remained 0.7511. The 2× scorer remains the default for comparison because this run found little evidence of a gain from the additional crop.
 
+#### Add colour contours to the proposal shortlist
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_contour_proposals
+```
+
+Use the existing tuned YCbCr mask and its saved geometry ranker to generate contour boxes. Keep up to ten per photo after removing boxes with IoU ≥ 0.70 against a raw HOG proposal or a higher-ranked contour. Preserve all HOG square windows and replace the lowest-ranked HOG rectangle variants with the contours for a same-budget comparison.
+
+Measure the best available box on the same 2,000 test photos with raw contours and with contours passed through the three saved refiners. To refine a contour, compute its own HOG and geometry and borrow scanner metadata from the most overlapping square, or the closest square centre when there is no overlap. Also measure adding the refined contours without replacements to see whether dropping HOG candidates costs coverage. The experiment measures candidate quality using the annotations. It does not fit a new mixed-shortlist ranker. Checkpoints and scores are in `artifacts/track_a_contour_proposals/`.
+
+| Proposal list on the same 2,000 test photos | Best available mean IoU | Photos with a candidate at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Current HOG proposals after three passes | 0.7511 | 90.80% (1,816/2,000) |
+| Replace low-ranked HOG rectangles with raw contours | **0.7574** | **91.75% (1,835/2,000)** |
+| Replace low-ranked HOG rectangles with refined contours | 0.7556 | 91.60% (1,832/2,000) |
+| Keep all HOG proposals and add refined contours | 0.7567 | **91.75% (1,835/2,000)** |
+
+The same-budget raw contour variant recovered 23 of 184 HOG misses and lost four previously covered photos. Its best available mean IoU rose by 0.0063, with a paired 95% user-bootstrap interval of +0.0044 to +0.0083. It replaced about six rectangle candidates per photo on average within the existing budget of about 150.
+
 ## Track B baseline
 
 ### 1. Prepare the data
