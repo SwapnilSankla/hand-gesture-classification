@@ -1,0 +1,233 @@
+"""Refit the context reranker on held-out boosted detector proposals."""
+
+import argparse
+import csv
+import fcntl
+import json
+from functools import partial
+from pathlib import Path
+from random import Random
+
+import joblib
+import numpy as np
+import xgboost as xgb
+from threadpoolctl import threadpool_limits
+
+from .compare_track_a_boosted_detector import BOOST_PARAMS, ROUNDS, fit_detector
+from .compare_track_a_context_detector_rerank import candidate_shard, score_batch
+from .compare_track_a_detector_context import TRAIN_PHOTOS
+from .compare_track_a_edge_refinement import EDGES, digest
+from .compare_track_a_final_crop_blend import TUNING_PHOTOS, WEIGHTS, load_edges
+from .compare_track_a_refined_crops import fit_scorer, read_arrays
+from .compare_track_a_rerankers import mean_gain_interval, summarize
+from .data import read_annotations, split_by_person
+from .rerank_track_a import person_fold_assignments
+from .rerank_track_a_rectangles import load_predictions
+from .train_track_a_full import SEED, feature_shards, fit_ranker, mine_ranker_negatives, save_json, saved_test_rows
+from .track_a_expanded_window_bank import expanded_window_shard
+
+
+def cache_files(folder):
+    return sorted(folder.glob("*.npz"))
+
+
+def load_detector(path):
+    model = xgb.Booster()
+    model.load_model(path)
+    model.set_param({"nthread": 1})
+    return model
+
+
+def write_report(root, saved, svm, scored, tuning, weight, boxes, detector_photos, detector_windows, prior=None):
+    ids = [(row["image_id"], row["user_id"]) for row in saved]
+    if ids != [(row["image_id"], row["user_id"]) for row in svm]:
+        raise ValueError("The saved context blend uses a different test manifest.")
+    new, best = scored.T
+    existing = np.asarray([float(row["new_detector_blend"]) for row in svm])
+    users = [row["user_id"] for row in saved]
+    metrics = {
+        "detector_training_photos": detector_photos, "detector_training_windows": detector_windows,
+        "reranker_training_photos": TRAIN_PHOTOS, "reranker_training_candidates": boxes,
+        "tuning_photos": len(tuning), "test_photos": len(saved), "test_users": len(set(users)),
+        "tuning_mean_iou": dict(zip(map(str, WEIGHTS), tuning[:, :-1].mean(axis=0).tolist(), strict=True)),
+        "selected_weight": weight,
+        "context_svm_blend": summarize(existing), "boosted_blend": summarize(new), "best_available": summarize(best),
+        "mean_iou_vs_context_svm_ci_95_by_user": mean_gain_interval(new - existing, users, SEED),
+    }
+    columns = ("context_svm_blend", "boosted_blend", "best_available")
+    scores = np.column_stack((existing, new, best))
+    if prior is not None:
+        if ids != [(row["image_id"], row["user_id"]) for row in prior]:
+            raise ValueError("The saved 10,000-photo boosted run uses a different test manifest.")
+        small, small_best = np.asarray([[float(row[k]) for k in ("boosted_blend", "best_available")] for row in prior]).T
+        metrics |= {
+            "pilot_boosted_blend": summarize(small), "pilot_best_available": summarize(small_best),
+            "mean_iou_vs_pilot_ci_95_by_user": mean_gain_interval(new - small, users, SEED),
+        }
+        columns = (*columns, "pilot_boosted_blend", "pilot_best_available")
+        scores = np.column_stack((scores, small, small_best))
+    temp = root / "predictions.csv.tmp"
+    with temp.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("image_id", "user_id", *columns))
+        writer.writerows((*identity, *values) for identity, values in zip(ids, scores, strict=True))
+    temp.replace(root / "predictions.csv")
+    save_json(root / "metrics.json", metrics)
+    print(json.dumps(metrics, indent=2), flush=True)
+
+
+def run(args):
+    art, root = args.artifacts, args.output_dir
+    full, second, third, pilot, boosted, svm = (art / name for name in (
+        "track_a_full", "track_a_edge_refinement", "track_a_edge_refinement_third",
+        "track_a_detector_context", "track_a_boosted_detector", "track_a_context_detector_rerank",
+    ))
+    run_config = json.loads((svm / "run.json").read_text())
+    boost_config = json.loads((boosted / "run.json").read_text())
+    base = run_config["pilot"]["reference"]
+    annotation = args.data_dir / "train.csv"
+    model_path = full / "model.joblib"
+    test_path = full / "predictions.csv"
+    detector_path = boosted / "boosted_detector.ubj"
+    first_paths = [art / "track_a_refined_crops" / f"refiner_fold_{fold + 1}.joblib" for fold in range(3)]
+    second_dirs = [third / f"second_pass_fold_{fold + 1}" for fold in range(3)]
+    third_dirs = [art / "track_a_final_crop_blend" / f"third_pass_fold_{fold + 1}" for fold in range(3)]
+    if (
+        boost_config["detector_pilot"] != run_config["pilot"]
+        or (boost_config["boost_params"], boost_config["rounds"]) != (BOOST_PARAMS, ROUNDS)
+        or digest(annotation) != base["data"]["annotations_sha256"]
+        or digest(model_path) != base["model_sha256"] or digest(test_path) != base["test_sha256"]
+        or [digest(p) for p in first_paths] != base["fold_refiner_sha256"]
+        or [digest(d / f"{e}.joblib") for d in second_dirs for e in EDGES] != run_config["fold_second_sha256"]
+        or [digest(d / f"{e}.joblib") for d in third_dirs for e in EDGES] != run_config["fold_third_sha256"]
+        or [digest(second / f"{e}.joblib") for e in EDGES] != base["second_pass_sha256"]
+        or [digest(third / f"{e}.joblib") for e in EDGES] != run_config["pilot"]["third_refiner_sha256"]
+    ):
+        raise ValueError("The frozen test split, models or refiners differ from the previous runs.")
+    train, test = split_by_person(list(read_annotations(annotation)), test_size=0.2, seed=SEED)
+    training = Random(SEED).sample(train, TRAIN_PHOTOS)
+    permutation = Random(SEED).sample(train, len(train))
+    training_folds = person_fold_assignments(permutation, SEED)
+    fold_by_user = {row.user_id: int(fold) for row, fold in zip(permutation, training_folds, strict=True)}
+    folds = np.asarray([fold_by_user[row.user_id] for row in training])
+    people = {row.user_id for row in training}
+    tuning = Random(SEED).sample([row for row in train if row.user_id not in people], TUNING_PHOTOS)
+    settings_path = root / "run.json"
+    metadata = {
+        "frozen_context_run": run_config, "boosted_pilot": boost_config,
+        "svm_predictions_sha256": digest(svm / "predictions.csv"),
+        "boosted_pilot_sha256": digest(detector_path), "boosted_predictions_sha256": digest(boosted / "predictions.csv"),
+        "training_photos": TRAIN_PHOTOS, "tuning_photos": TUNING_PHOTOS, "weight_grid": list(WEIGHTS),
+    }
+    if args.full_training:
+        miner_paths = [
+            (pilot / "initial_hog.joblib", pilot / "initial_context.joblib"),
+            *((svm / f"preliminary_hog_{i + 1}.joblib", svm / f"preliminary_context_{i + 1}.joblib") for i in range(3)),
+        ]
+        metadata |= {
+            "detector_training_photos": len(train),
+            "frozen_miner_sha256": [digest(path) for pair in miner_paths for path in pair],
+        }
+    if settings_path.exists() and json.loads(settings_path.read_text()) != metadata:
+        raise ValueError("The saved blended-booster checkpoints belong to a different run.")
+    save_json(settings_path, metadata)
+    photos = args.data_dir / "photos/train"
+    files = cache_files(svm / "detector_features") + cache_files(svm / "detector_negatives")
+    if args.full_training:
+        pilot_ids = {row.image_id for row in training}
+        extra = [row for row in permutation if row.image_id not in pilot_ids]
+        expanded_folds = np.asarray([fold_by_user[row.user_id] for row in (*training, *extra)])
+        miners = tuple(tuple(joblib.load(path) for path in pair) for pair in miner_paths)
+        added = feature_shards(root, "expanded_windows", extra, args.workers, partial(
+            expanded_window_shard, photos, expanded_folds, miners,
+        ))
+        if args.prepare_only:
+            return
+        final_files = cache_files(pilot / "initial_features") + cache_files(pilot / "mined_negatives") + added
+        detector, detector_windows = fit_detector(root / "boosted_detector.ubj", final_files, args.workers,
+                                                  folds=expanded_folds, excluded=-1, external=True)
+        files += added
+        detectors = tuple(
+            fit_detector(root / f"boosted_fold_{i + 1}.ubj", files, args.workers,
+                         folds=expanded_folds, excluded=i, external=True)[0] for i in range(3)
+        )
+    else:
+        detector = load_detector(detector_path)
+        detector_windows = json.loads((boosted / "metrics.json").read_text())["training_windows"]
+        detectors = tuple(
+            fit_detector(root / f"boosted_fold_{i + 1}.ubj", files, args.workers, folds=folds, excluded=i)[0]
+            for i in range(3)
+        )
+    model = joblib.load(model_path)
+    settings, colour = model["settings"], model["colour"]
+    fold_refiners = tuple(
+        (joblib.load(path), (load_edges(second_dirs[i]), load_edges(third_dirs[i])))
+        for i, path in enumerate(first_paths)
+    )
+    candidates = feature_shards(root, "candidates", training, args.workers, partial(
+        candidate_shard, photos, detectors, folds, settings, colour, fold_refiners,
+    ))
+    rankers = tuple(fit_ranker(root, f"ranker_fold_{i + 1}", candidates, folds, i) for i in range(3))
+    mined = mine_ranker_negatives(root, candidates, folds, rankers, args.workers)
+    ranker = fit_ranker(root, "ranker", candidates, folds, mined=mined)
+    targets, weights = (read_arrays(candidates, key) for key in ("targets", "weights"))
+    with threadpool_limits(limits=args.workers, user_api="openmp"):
+        context = fit_scorer(root, "final_crop", candidates, targets, weights)
+    tune_refiners = {row.user_id: fold_refiners[fold_by_user[row.user_id]] for row in tuning}
+    tune_detectors = {row.user_id: detectors[fold_by_user[row.user_id]] for row in tuning}
+    tune_files = feature_shards(root, "tuning", tuning, args.workers, partial(
+        score_batch, photos, tune_detectors, settings, colour, tune_refiners, ranker, context, np.asarray(WEIGHTS),
+    ))
+    tune_scores = read_arrays(tune_files, "scores")
+    weight = WEIGHTS[int(tune_scores[:, :-1].mean(axis=0).argmax())]
+    print(f"Selected blend weight {weight:g} on the separate tuning users.", flush=True)
+    saved = saved_test_rows(test, test_path)
+    by_id = {row.image_id: row for row in test}
+    rows = [by_id[row["image_id"]] for row in saved]
+    refiner = (model["refiners"], (load_edges(second), load_edges(third)))
+    score_files = feature_shards(root, "test", rows, args.workers, partial(
+        score_batch, photos, detector, settings, colour, refiner, ranker, context, np.array([weight]),
+    ))
+    scored = read_arrays(score_files, "scores")
+    prior = None
+    if args.full_training:
+        prior = load_predictions(args.pilot_dir / "predictions.csv")
+    else:
+        expected = load_predictions(boosted / "predictions.csv")
+        if [row["image_id"] for row in saved] != [row["image_id"] for row in expected]:
+            raise ValueError("The boosted detector pilot uses a different test manifest.")
+        np.testing.assert_allclose(scored[:, -1], [float(row["boosted_context_best_refined"]) for row in expected],
+                                   atol=1e-12, rtol=1e-10)
+    write_report(root, saved, load_predictions(svm / "predictions.csv"), scored, tune_scores,
+                 weight, len(targets), len(train) if args.full_training else TRAIN_PHOTOS, detector_windows, prior)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
+    parser.add_argument("--artifacts", type=Path, default=Path("artifacts"))
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--pilot-dir", type=Path)
+    parser.add_argument("--full-training", action="store_true", help="Train the boosted detector on the complete split.")
+    parser.add_argument("--prepare-only", action="store_true", help="Stop after caching the additional detector windows.")
+    parser.add_argument("--workers", type=int, default=6)
+    args = parser.parse_args()
+    if args.pilot_dir is None:
+        args.pilot_dir = args.artifacts / "track_a_boosted_rerank"
+    if args.output_dir is None:
+        name = "track_a_boosted_rerank_full" if args.full_training else "track_a_boosted_rerank"
+        args.output_dir = args.artifacts / name
+    if args.prepare_only and not args.full_training:
+        parser.error("--prepare-only requires --full-training.")
+    if args.full_training and args.output_dir.resolve() == args.pilot_dir.resolve():
+        parser.error("Use a separate output directory for the full-data run.")
+    if args.workers < 1:
+        parser.error("The number of workers must be positive.")
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    with (args.output_dir / "run.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run(args)
+
+
+if __name__ == "__main__":
+    main()

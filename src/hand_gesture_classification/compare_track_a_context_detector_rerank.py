@@ -13,10 +13,12 @@ import numpy as np
 from PIL import Image
 from joblib import Parallel, delayed, parallel_config
 from threadpoolctl import threadpool_limits
+from xgboost import Booster
 
 from .compare_track_a_detector_context import (
     ContextMap, FEATURE_WIDTH, HOG_WIDTH, TRAIN_PHOTOS, initial_shard, negative_bank, scan,
 )
+from .compare_track_a_boosted_detector import boosted_scan
 from .compare_track_a_edge_refinement import EDGES, digest, truth_corners
 from .compare_track_a_final_crop_blend import TUNING_PHOTOS, WEIGHTS, add_context, advance, load_edges
 from .compare_track_a_refined_crops import crop_features, fit_scorer, read_arrays
@@ -82,7 +84,11 @@ def fit_fold_detectors(root, photos, training, folds, workers):
 
 
 def shortlist(photo, detector, settings):
-    windows, = scan(photo, (detector,), ContextMap(photo))
+    context = ContextMap(photo)
+    if isinstance(detector, Booster):
+        windows = boosted_scan(photo, detector, context)
+    else:
+        windows, = scan(photo, (detector,), context)
     return non_maximum_suppression(windows, iou_threshold=settings["nms_iou"], limit=settings["shortlist_limit"])
 
 
@@ -131,7 +137,8 @@ def score_batch(photos, detector, settings, colour, refiner, ranker, context, we
     scores = np.zeros((len(rows), len(weights) + 1))
     for index, row in enumerate(rows):
         with Image.open(image_path(photos, row)) as photo:
-            windows = shortlist(photo, detector, settings)
+            selected_detector = detector[row.user_id] if isinstance(detector, dict) else detector
+            windows = shortlist(photo, selected_detector, settings)
             if not windows:
                 continue
             square = ranking_features(windows, photo.size, settings["hog_grid"])

@@ -82,10 +82,7 @@ def scan(photo, models, context):
     windows = [[] for _ in models]
     for hog, local, scale_x, scale_y in scanner_context_levels(photo, context):
         for index, model in enumerate(models):
-            coefficients = model.coef_[0].astype(np.float32)
-            score = np.einsum("ijk,k->ij", hog, coefficients[:HOG_WIDTH]) + np.float32(model.intercept_[0])
-            if len(coefficients) > HOG_WIDTH:
-                score += np.einsum("ijk,k->ij", local, coefficients[HOG_WIDTH:])
+            score = window_margins(hog, local, model)
             for y, x in np.argwhere(score > 0):
                 # Keep the original HOG descriptor for downstream geometry and ranking.
                 box = window_box(int(x) * STRIDE, int(y) * STRIDE, scale_x, scale_y)
@@ -93,21 +90,34 @@ def scan(photo, models, context):
     return windows
 
 
+def window_margins(hog, local, model):
+    coefficients = model.coef_[0].astype(np.float32)
+    score = np.einsum("ijk,k->ij", hog, coefficients[:HOG_WIDTH]) + np.float32(model.intercept_[0])
+    if len(coefficients) > HOG_WIDTH:
+        score += np.einsum("ijk,k->ij", local, coefficients[HOG_WIDTH:])
+    return score
+
+
+def initial_photo(photo, row, index, context):
+    truth = normalized_box_to_pixels(row.box, photo.size)
+    positive, backgrounds = sample_training_windows(truth, photo.size, Random(SEED + index))
+    boxes = [positive, *backgrounds]
+    hog = [hog_blocks(crop_detection_window(photo, box)).ravel() for box in boxes]
+    aligned = aligned_hand_windows(photo, annotated_box(row, photo.size))
+    boxes.extend(window.box for window in aligned)
+    hog.extend(window.features for window in aligned)
+    appearance = context.features(np.asarray(boxes))
+    return np.column_stack((np.stack(hog), appearance)), [1, *([0] * len(backgrounds)), *([1] * len(aligned))]
+
+
 def initial_shard(photos, start, rows, *, keep_owners=False):
     banks, labels, owners = [], [], []
     for index, row in enumerate(rows, start=start):
         with Image.open(image_path(photos, row)) as photo:
-            truth = normalized_box_to_pixels(row.box, photo.size)
-            positive, backgrounds = sample_training_windows(truth, photo.size, Random(SEED + index))
-            boxes = [positive, *backgrounds]
-            hog = [hog_blocks(crop_detection_window(photo, box)).ravel() for box in boxes]
-            aligned = aligned_hand_windows(photo, annotated_box(row, photo.size))
-            boxes.extend(window.box for window in aligned)
-            hog.extend(window.features for window in aligned)
-            appearance = ContextMap(photo).features(np.asarray(boxes))
-        banks.append(np.column_stack((np.stack(hog), appearance)))
-        labels.extend([1, *([0] * len(backgrounds)), *([1] * len(aligned))])
-        owners.extend([index if keep_owners else 0] * len(hog))
+            bank, labels_for_photo = initial_photo(photo, row, index, ContextMap(photo))
+        banks.append(bank)
+        labels.extend(labels_for_photo)
+        owners.extend([index if keep_owners else 0] * len(bank))
     return {
         "features": np.concatenate(banks), "labels": np.asarray(labels, dtype=np.int8),
         "owners": np.asarray(owners, dtype=np.int32),

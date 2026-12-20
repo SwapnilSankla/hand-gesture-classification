@@ -6,6 +6,7 @@ import fcntl
 import json
 from functools import partial
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import joblib
@@ -37,26 +38,41 @@ COLUMNS = ("top_1", "top_5", "top_50", "best_refined", "scan_ms")
 
 
 class WindowBatches(xgb.DataIter):
-    def __init__(self, paths, class_weights):
-        super().__init__(release_data=True)
+    def __init__(self, paths, class_weights, folds=None, excluded=None, cache_prefix=None):
+        super().__init__(release_data=True, cache_prefix=cache_prefix)
         self.paths = paths
         self.class_weights = class_weights
+        self.folds = folds
+        self.excluded = excluded
         self.reset()
 
     def reset(self):
         self.index = 0
 
     def next(self, input_data):
-        if self.index >= len(self.paths):
-            return False
-        with np.load(self.paths[self.index]) as shard:
-            features = shard["features"]
-            labels = (shard["labels"] > 0).astype(np.uint8)
-        if features.shape != (len(labels), FEATURE_WIDTH):
-            raise ValueError("Cached window features do not match the contextual detector.")
-        input_data(data=features, label=labels, weight=self.class_weights[labels])
-        self.index += 1
-        return True
+        while self.index < len(self.paths):
+            with np.load(self.paths[self.index]) as shard:
+                include = window_subset(shard, self.folds, self.excluded)
+                features = shard["features"][include]
+                labels = (shard["labels"][include] > 0).astype(np.uint8)
+            self.index += 1
+            if features.shape != (len(labels), FEATURE_WIDTH):
+                raise ValueError("Cached window features do not match the contextual detector.")
+            if len(labels):
+                input_data(data=features, label=labels, weight=self.class_weights[labels])
+                return True
+        return False
+
+
+def window_subset(shard, folds, excluded):
+    if excluded is None:
+        return slice(None)
+    if "models" in shard:
+        models = shard["models"]
+        if "owners" in shard:
+            return (models == excluded + 1) | ((models == -1) & (folds[shard["owners"]] != excluded))
+        return models == excluded + 1
+    return folds[shard["owners"]] != excluded
 
 
 class TrainingProgress(xgb.callback.TrainingCallback):
@@ -66,19 +82,25 @@ class TrainingProgress(xgb.callback.TrainingCallback):
         return False
 
 
-def fit_detector(path, files, workers):
-    counts = np.bincount((read_arrays(files, "labels") > 0).astype(np.uint8), minlength=2)
+def fit_detector(path, files, workers, *, folds=None, excluded=None, external=False):
+    counts = np.zeros(2, dtype=np.int64)
+    for file in files:
+        with np.load(file) as shard:
+            labels = shard["labels"][window_subset(shard, folds, excluded)] > 0
+            counts += np.bincount(labels.astype(np.uint8), minlength=2)
     if np.any(counts == 0):
         raise ValueError("The cached detector windows need both labels.")
     if not path.is_file():
-        print(f"Binning the same {counts.sum():,} training windows with balanced class weights.", flush=True)
-        matrix = xgb.QuantileDMatrix(
-            WindowBatches(files, counts.sum() / (2 * counts)),
-            max_bin=BOOST_PARAMS["max_bin"], nthread=workers,
-        )
-        model = xgb.train(
-            BOOST_PARAMS | {"nthread": workers}, matrix, num_boost_round=ROUNDS, callbacks=[TrainingProgress()],
-        )
+        print(f"Binning {counts.sum():,} balanced training windows for {path.name}.", flush=True)
+        with TemporaryDirectory(dir=path.parent) as scratch:
+            cache_prefix = str(Path(scratch) / "windows") if external else None
+            batches = WindowBatches(files, counts.sum() / (2 * counts), folds, excluded, cache_prefix)
+            matrix_type = xgb.ExtMemQuantileDMatrix if external else xgb.QuantileDMatrix
+            matrix = matrix_type(batches, max_bin=BOOST_PARAMS["max_bin"], nthread=workers)
+            model = xgb.train(
+                BOOST_PARAMS | {"nthread": workers}, matrix, num_boost_round=ROUNDS, callbacks=[TrainingProgress()],
+            )
+            del matrix
         temp = path.with_name("boosted_detector.tmp.ubj")
         model.save_model(temp)
         temp.replace(path)

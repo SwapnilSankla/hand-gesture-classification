@@ -628,6 +628,24 @@ Record scan time per photo, including feature extraction, scoring, and NMS, with
 
 Boosting recovered 182 top-50 square-window misses and lost 76 previous hits. After refinement, it recovered 77 photos and lost 38. The paired 95% user-bootstrap interval for the best refined mean-IoU gain was +0.0124 to +0.0230. Median scan time rose by about 17 ms on the six-worker Mac run. The best available box uses the annotations to choose a candidate.
 
+#### Compare 10,000-photo and full-data boosted detectors end to end
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_boosted_rerank
+uv run --locked python -m hand_gesture_classification.compare_track_a_boosted_rerank --full-training
+```
+
+Fit boosted copies of the detector for each person fold and generate proposals for the same 10,000 reranker-training photos. Refit the original-window classifier and the final 2× crop IoU scorer. Choose their blend weight on the same separate 1,000 photos using held-out detectors and refiners for both arms. Use the fixed full-data refiners and the same 2,000 photos for the test.
+
+The full-data run reuses the pilot window banks and adds the other 55,656 training photos. It generates additional hard negatives with the same frozen preliminary miners, including the held-out miners for each fold. It uses external-memory boosting with the same tree settings and class weighting. The reranker, tuning and test photo counts stay fixed so the comparison measures increasing detector training data. Checkpoints and scores are in `artifacts/track_a_boosted_rerank/` and `artifacts/track_a_boosted_rerank_full/`.
+
+| Pipeline on the same 2,000 test photos | Detector training photos | Mean IoU | Share at IoU ≥ 0.5 | Best available mean IoU |
+| --- | ---: | ---: | ---: | ---: |
+| Context SVM + refitted blend | 10,000 | 0.5817 | 71.85% (1,437/2,000) | 0.7737 |
+| Boosted detector + refitted blend | 10,000 | 0.6069 | 75.40% (1,508/2,000) | 0.7914 |
+
+The boosted pilot's blend weight was 2. Its mean-IoU gain over the context SVM had a paired 95% user-bootstrap interval of +0.0150 to +0.0353. It gained 186 threshold passes and lost 115, for a net gain of 71.
+
 ## Track B baseline
 
 ### 1. Prepare the data
