@@ -11,6 +11,7 @@ from numpy.lib.stride_tricks import sliding_window_view
 from numpy.typing import NDArray
 from PIL import Image
 from skimage.feature import hog
+from skimage.feature._hog import _hog_channel_gradient, _hoghistogram
 from sklearn.svm import LinearSVC
 
 type Box = tuple[float, float, float, float]
@@ -93,14 +94,27 @@ def crop_detection_window(photo: Image.Image, box: PixelBox) -> Image.Image:
 
 def hog_blocks(grayscale: Image.Image) -> NDArray[np.float32]:
     """Compute HOG blocks using the same settings for training and scanning."""
-    return hog(
-        np.asarray(grayscale, dtype=np.float32),
-        orientations=9,
-        pixels_per_cell=(CELL_SIZE, CELL_SIZE),
-        cells_per_block=(BLOCK_SIZE, BLOCK_SIZE),
-        block_norm="L2-Hys",
-        feature_vector=False,
+    pixels = np.asarray(grayscale, dtype=np.float32)
+    height, width = pixels.shape
+    if min(height, width) < CELL_SIZE * BLOCK_SIZE:
+        return hog(
+            pixels, orientations=9, pixels_per_cell=(CELL_SIZE, CELL_SIZE),
+            cells_per_block=(BLOCK_SIZE, BLOCK_SIZE), block_norm="L2-Hys", feature_vector=False,
+        )
+    rows, columns = height // CELL_SIZE, width // CELL_SIZE
+    dy, dx = _hog_channel_gradient(pixels)
+    histograms = np.zeros((rows, columns, 9), dtype=np.float64)
+    _hoghistogram.hog_histograms(
+        dx.astype(np.float64), dy.astype(np.float64), CELL_SIZE, CELL_SIZE,
+        width, height, columns, rows, 9, histograms,
     )
+    windows = sliding_window_view(histograms, (BLOCK_SIZE, BLOCK_SIZE), axis=(0, 1))
+    grid = np.moveaxis(windows, (-2, -1), (2, 3))
+    # These are scikit-image's L2-Hys operations with one contiguous row per block.
+    blocks = np.ascontiguousarray(grid).reshape(-1, BLOCK_SIZE * BLOCK_SIZE * 9)
+    blocks = np.minimum(blocks / np.sqrt(np.sum(blocks**2, axis=1, keepdims=True) + 1e-10), 0.2)
+    blocks /= np.sqrt(np.sum(blocks**2, axis=1, keepdims=True) + 1e-10)
+    return blocks.reshape(grid.shape).astype(np.float32)
 
 
 def image_pyramid(photo: Image.Image) -> Iterator[Image.Image]:
