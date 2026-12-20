@@ -38,6 +38,66 @@ def load_detector(path):
     return model
 
 
+def detector_score_trial(root, saved, rows, tuning, test_args, tuning_args, workers, tune_only):
+    previous = load_predictions(root / "predictions.csv")
+    prior_metrics = json.loads((root / "metrics.json").read_text())
+    baseline_weight = prior_metrics["selected_weight"]
+    output = root / "detector_score"
+    output.mkdir(exist_ok=True)
+    metadata = {
+        "blend_sha256": digest(root / "predictions.csv"), "baseline_weight": baseline_weight,
+        "classifier_sha256": digest(root / "ranker.joblib"), "scorer_sha256": digest(root / "final_crop.joblib"),
+        "detector_weight_grid": list(WEIGHTS),
+    }
+    configuration = output / "run.json"
+    if configuration.exists() and json.loads(configuration.read_text()) != metadata:
+        raise ValueError("The detector-score cache belongs to a different blend.")
+    save_json(configuration, metadata)
+    tune_files = feature_shards(output, "tuning", tuning, workers, partial(
+        score_batch, *tuning_args, np.asarray(WEIGHTS), fixed_blend=baseline_weight,
+    ))
+    tune = read_arrays(tune_files, "scores")
+    previous_tuning = read_arrays(cache_files(root / "tuning"), "scores")
+    np.testing.assert_allclose(tune[:, [0, -1]], previous_tuning[:, [WEIGHTS.index(baseline_weight), -1]],
+                               atol=1e-12, rtol=1e-10)
+    weight = WEIGHTS[int(tune[:, :-1].mean(axis=0).argmax())]
+    print(f"Selected extra detector-score weight {weight:g} on the separate tuning users.", flush=True)
+    tuning_metrics = {
+        "detector_training_photos": prior_metrics["detector_training_photos"], "detector_weight": weight,
+        "tuning_photos": len(tuning),
+        "tuning_mean_iou": dict(zip(map(str, WEIGHTS), tune[:, :-1].mean(axis=0).tolist(), strict=True)),
+    }
+    save_json(output / "tuning_metrics.json", tuning_metrics)
+    if tune_only:
+        return
+    ids = [(row["image_id"], row["user_id"]) for row in saved]
+    if ids != [(row["image_id"], row["user_id"]) for row in previous]:
+        raise ValueError("The saved blend uses a different test manifest.")
+    expected = np.asarray([[float(row["boosted_blend"]), float(row["best_available"])] for row in previous])
+    if weight == 0.0:
+        scores = expected[:, [0, 0, 1]]
+    else:
+        files = feature_shards(output, "test", rows, workers, partial(
+            score_batch, *test_args, np.asarray((0.0, weight)), fixed_blend=baseline_weight,
+        ))
+        scores = read_arrays(files, "scores")
+        np.testing.assert_allclose(scores[:, [0, -1]], expected, atol=1e-12, rtol=1e-10)
+    columns = ("existing_boosted_blend", "with_detector_rank", "best_available")
+    metrics = tuning_metrics | {
+        "test_photos": len(saved),
+        **{key: summarize(overlaps) for key, overlaps in zip(columns, scores.T, strict=True)},
+        "mean_iou_gain_ci_95_by_user": mean_gain_interval(scores[:, 1] - scores[:, 0], [user for _, user in ids], SEED),
+    }
+    temp = output / "predictions.csv.tmp"
+    with temp.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("image_id", "user_id", *columns))
+        writer.writerows((*identity, *values) for identity, values in zip(ids, scores, strict=True))
+    temp.replace(output / "predictions.csv")
+    save_json(output / "metrics.json", metrics)
+    print(json.dumps(metrics, indent=2), flush=True)
+
+
 def write_report(root, saved, svm, scored, tuning, weight, boxes, detector_photos, detector_windows, prior=None):
     ids = [(row["image_id"], row["user_id"]) for row in saved]
     if ids != [(row["image_id"], row["user_id"]) for row in svm]:
@@ -145,11 +205,11 @@ def run(args):
             return
         final_files = cache_files(pilot / "initial_features") + cache_files(pilot / "mined_negatives") + added
         detector, detector_windows = fit_detector(root / "boosted_detector.ubj", final_files, args.workers,
-                                                  folds=expanded_folds, excluded=-1, external=True)
+                                                  folds=expanded_folds, excluded=-1, external=args.external_memory)
         files += added
         detectors = tuple(
             fit_detector(root / f"boosted_fold_{i + 1}.ubj", files, args.workers,
-                         folds=expanded_folds, excluded=i, external=True)[0] for i in range(3)
+                         folds=expanded_folds, excluded=i, external=args.external_memory)[0] for i in range(3)
         )
     else:
         detector = load_detector(detector_path)
@@ -175,18 +235,23 @@ def run(args):
         context = fit_scorer(root, "final_crop", candidates, targets, weights)
     tune_refiners = {row.user_id: fold_refiners[fold_by_user[row.user_id]] for row in tuning}
     tune_detectors = {row.user_id: detectors[fold_by_user[row.user_id]] for row in tuning}
-    tune_files = feature_shards(root, "tuning", tuning, args.workers, partial(
-        score_batch, photos, tune_detectors, settings, colour, tune_refiners, ranker, context, np.asarray(WEIGHTS),
-    ))
-    tune_scores = read_arrays(tune_files, "scores")
-    weight = WEIGHTS[int(tune_scores[:, :-1].mean(axis=0).argmax())]
-    print(f"Selected blend weight {weight:g} on the separate tuning users.", flush=True)
     saved = saved_test_rows(test, test_path)
     by_id = {row.image_id: row for row in test}
     rows = [by_id[row["image_id"]] for row in saved]
     refiner = (model["refiners"], (load_edges(second), load_edges(third)))
+    tune_args = (photos, tune_detectors, settings, colour, tune_refiners, ranker, context)
+    test_args = (photos, detector, settings, colour, refiner, ranker, context)
+    if args.detector_score_blend:
+        detector_score_trial(root, saved, rows, tuning, test_args, tune_args, args.workers, args.tune_only)
+        return
+    tune_files = feature_shards(root, "tuning", tuning, args.workers, partial(
+        score_batch, *tune_args, np.asarray(WEIGHTS),
+    ))
+    tune_scores = read_arrays(tune_files, "scores")
+    weight = WEIGHTS[int(tune_scores[:, :-1].mean(axis=0).argmax())]
+    print(f"Selected blend weight {weight:g} on the separate tuning users.", flush=True)
     score_files = feature_shards(root, "test", rows, args.workers, partial(
-        score_batch, photos, detector, settings, colour, refiner, ranker, context, np.array([weight]),
+        score_batch, *test_args, np.array([weight]),
     ))
     scored = read_arrays(score_files, "scores")
     prior = None
@@ -210,6 +275,9 @@ def main():
     parser.add_argument("--pilot-dir", type=Path)
     parser.add_argument("--full-training", action="store_true", help="Train the boosted detector on the complete split.")
     parser.add_argument("--prepare-only", action="store_true", help="Stop after caching the additional detector windows.")
+    parser.add_argument("--external-memory", action="store_true", help="Keep the full detector's quantized matrix on disk.")
+    parser.add_argument("--detector-score-blend", action="store_true", help="Evaluate adding the boosted detector's rank to the saved blend.")
+    parser.add_argument("--tune-only", action="store_true", help="Choose a detector-score weight without evaluating the test photos.")
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
     if args.pilot_dir is None:
@@ -221,6 +289,10 @@ def main():
         parser.error("--prepare-only requires --full-training.")
     if args.full_training and args.output_dir.resolve() == args.pilot_dir.resolve():
         parser.error("Use a separate output directory for the full-data run.")
+    if args.detector_score_blend and not (args.output_dir / "metrics.json").exists():
+        parser.error("Complete the corresponding boosted blend before running this comparison.")
+    if args.tune_only and not args.detector_score_blend:
+        parser.error("--tune-only requires --detector-score-blend.")
     if args.workers < 1:
         parser.error("The number of workers must be positive.")
     args.output_dir.mkdir(parents=True, exist_ok=True)

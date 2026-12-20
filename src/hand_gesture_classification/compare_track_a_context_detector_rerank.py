@@ -12,6 +12,7 @@ import joblib
 import numpy as np
 from PIL import Image
 from joblib import Parallel, delayed, parallel_config
+from scipy.stats import rankdata
 from threadpoolctl import threadpool_limits
 from xgboost import Booster
 
@@ -133,7 +134,7 @@ def candidate_shard(photos, detectors, folds, settings, colour, refiners, start,
     }
 
 
-def score_batch(photos, detector, settings, colour, refiner, ranker, context, weights, _start, rows):
+def score_batch(photos, detector, settings, colour, refiner, ranker, context, weights, _start, rows, *, fixed_blend=None):
     scores = np.zeros((len(rows), len(weights) + 1))
     for index, row in enumerate(rows):
         with Image.open(image_path(photos, row)) as photo:
@@ -151,7 +152,13 @@ def score_batch(photos, detector, settings, colour, refiner, ranker, context, we
             appearance = add_context(photo, final, appearance, vectors, colour)
         hog_scores = ranker.predict_proba(original)[:, 1]
         predicted = np.clip(context.predict(appearance), 0, 1)
-        selected = (hog_scores[:, None] + predicted[:, None] * weights).argmax(axis=0)
+        if fixed_blend is None:
+            scores_by_box = hog_scores[:, None] + predicted[:, None] * weights
+        else:
+            existing = hog_scores + fixed_blend * predicted
+            detector_rank = (rankdata(vectors[:, -8], method="average") - 1) / max(1, len(vectors) - 1)
+            scores_by_box = existing[:, None] + detector_rank[:, None] * weights
+        selected = scores_by_box.argmax(axis=0)
         overlaps = ious_for_boxes(final, truth_corners(np.asarray(row.box)))
         scores[index] = (*overlaps[selected], overlaps.max())
     return {"scores": scores}

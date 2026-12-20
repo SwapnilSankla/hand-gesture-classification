@@ -637,14 +637,29 @@ uv run --locked python -m hand_gesture_classification.compare_track_a_boosted_re
 
 Fit boosted copies of the detector for each person fold and generate proposals for the same 10,000 reranker-training photos. Refit the original-window classifier and the final 2× crop IoU scorer. Choose their blend weight on the same separate 1,000 photos using held-out detectors and refiners for both arms. Use the fixed full-data refiners and the same 2,000 photos for the test.
 
-The full-data run reuses the pilot window banks and adds the other 55,656 training photos. It generates additional hard negatives with the same frozen preliminary miners, including the held-out miners for each fold. It uses external-memory boosting with the same tree settings and class weighting. The reranker, tuning and test photo counts stay fixed so the comparison measures increasing detector training data. Checkpoints and scores are in `artifacts/track_a_boosted_rerank/` and `artifacts/track_a_boosted_rerank_full/`.
+The full-data run reuses the pilot window banks and adds the other 55,656 training photos. It generates additional hard negatives with the same frozen preliminary miners, including the held-out miners for each fold. It streams feature batches from disk into a quantized training matrix with the same tree settings and class weighting. The `--external-memory` option also keeps the quantized matrix on disk. The reranker, tuning and test photo counts stay fixed so the comparison measures increasing detector training data. Checkpoints and scores are in `artifacts/track_a_boosted_rerank/` and `artifacts/track_a_boosted_rerank_full/`.
 
 | Pipeline on the same 2,000 test photos | Detector training photos | Mean IoU | Share at IoU ≥ 0.5 | Best available mean IoU |
 | --- | ---: | ---: | ---: | ---: |
 | Context SVM + refitted blend | 10,000 | 0.5817 | 71.85% (1,437/2,000) | 0.7737 |
 | Boosted detector + refitted blend | 10,000 | 0.6069 | 75.40% (1,508/2,000) | 0.7914 |
+| Boosted detector + refitted blend | 65,656 | **0.6147** | **76.05% (1,521/2,000)** | **0.7958** |
 
 The boosted pilot's blend weight was 2. Its mean-IoU gain over the context SVM had a paired 95% user-bootstrap interval of +0.0150 to +0.0353. It gained 186 threshold passes and lost 115, for a net gain of 71.
+
+The full-data detector used 1,164,601 labeled windows and selected a blend weight of 4. On the same test photos it gained 0.0078 mean IoU over the boosted pilot, with a paired 95% user-bootstrap interval of +0.0007 to +0.0148 and a net increase of 13 photos at IoU ≥ 0.5. Using the annotations to choose the best refined candidate would give 0.7958 mean IoU, with at least one candidate at IoU ≥ 0.5 on 1,920 of the 2,000 photos.
+
+Of the full-data blend's 479 misses at IoU ≥ 0.5, 399 had a qualifying box available and 80 had none. At IoU ≥ 0.75, 640 photos had a qualifying box that the blend passed over and 542 had none.
+
+#### Measure a separate vote from the boosted detector
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_boosted_rerank --full-training --detector-score-blend
+```
+
+Run the flag against a completed boosted blend. Omit `--full-training` for the 10,000-photo arm. Keep both trained scores and all candidate boxes fixed. Add a weight times the within-photo percentile of the original boosted detector margin. A square and its rectangle variants share the same detector margin. Tune the extra weight on the same 1,000 photos, including zero in the grid, and compare the selected result on the same 2,000 photos. Scores are in the completed run's `detector_score/` directory.
+
+Tuning chose zero for the pilot (0.6071 mean IoU) and 0.0625 for the full-data detector (0.6081, up from 0.6065 with zero). The full-data setting had the highest tuning score and reached 0.6151 mean IoU and 76.05% at IoU ≥ 0.5 on the test set. The test gain in mean IoU was +0.0004, with a paired 95% user-bootstrap interval of −0.0005 to +0.0014. The original full-data blend remains the reference.
 
 ## Track B baseline
 
