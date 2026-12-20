@@ -553,6 +553,23 @@ The regressor sees tight and 2× crop features, a contour flag, and separate sco
 
 The mixed scorer trained on 741,207 candidates, including 62,696 contours. It selected a contour on 21 test photos. Three of those picks reached IoU 0.5, including one of the 23 recoverable photos. The paired 95% user-bootstrap interval for the mean-IoU change was −0.0064 to +0.0092. Overall, 97 photos moved above the threshold and 80 moved below it.
 
+#### Add pairwise ranking on the three-pass boxes
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_final_pairwise
+```
+
+Reuse the 2× context feature cache and the final IoUs from 10,000 person-held-out training photos. Give XGBoost the photo ID as its ranking group and use IoU in 0.05 steps as graded relevance. The pairwise objective compares boxes within a photo and samples pairs around its five highest-scored candidates. Train with the cached candidate rows and equal photo-group weights.
+
+Turn the pairwise output into a within-photo percentile and add it to the frozen 2× context blend. Choose its weight by mean IoU on the same 1,000 tuning photos, then compare on the same 2,000 test photos. The detector, proposals, all three refinement passes, and the existing blend remain fixed. The run verifies the baseline score and best available candidate IoU on both sets. Checkpoints and paired predictions are in `artifacts/track_a_final_pairwise/`.
+
+| Scorer on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: |
+| Existing 2× context blend | 0.5586 | 67.55% (1,351/2,000) |
+| Existing blend + pairwise percentile | 0.5613 | 67.60% (1,352/2,000) |
+
+The pairwise model trained on 689,012 candidates. Tuning selected a pairwise weight of 1, raising tuning mean IoU from 0.5526 to 0.5624. On the test set, 39 photos moved above the threshold and 38 moved below it. The paired 95% user-bootstrap interval for the mean-IoU change was −0.0023 to +0.0079. Best available mean IoU remained 0.7511.
+
 ## Track B baseline
 
 ### 1. Prepare the data
