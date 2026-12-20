@@ -63,20 +63,20 @@ def evaluate(cache, rows, fixed_weight, vote_weight, settings):
     return scores, np.asarray(choices)
 
 
-def paired_threshold(baseline, selected, minimum):
+def paired_threshold(baseline, selected, minimum, *, label="fusion"):
     before = baseline >= minimum
     after = selected >= minimum
     return {
         "baseline_count": int(before.sum()),
-        "fusion_count": int(after.sum()),
+        f"{label}_count": int(after.sum()),
         "baseline_share": float(before.mean()),
-        "fusion_share": float(after.mean()),
+        f"{label}_share": float(after.mean()),
         "misses_recovered": int((~before & after).sum()),
         "hits_lost": int((before & ~after).sum()),
     }
 
 
-def run(data_dir, root):
+def fusion_inputs(data_dir, root):
     cache = root / "selection_trials"
     config = json.loads((root / "run.json").read_text())
     cache_config = json.loads((cache / "run.json").read_text())
@@ -88,12 +88,17 @@ def run(data_dir, root):
         or any(digest(root / name) != sha for name, sha in cache_config["source_sha256"].items())
     ):
         raise ValueError("The cached proposals use different annotations or models.")
-    prior_metrics = json.loads((cache / "metrics.json").read_text())
-    fixed_weight = prior_metrics["fixed_weight"]
-    vote_weight = prior_metrics["chosen_settings"]["geometric_consensus"]
     train, test = split_by_person(list(read_annotations(annotation)), test_size=0.2, seed=SEED)
     original_people = {row.user_id for row in Random(SEED).sample(train, TRAIN_PHOTOS)}
     tuning = Random(SEED).sample([row for row in train if row.user_id not in original_people], TUNING_PHOTOS)
+    return cache, tuning, test
+
+
+def run(data_dir, root):
+    cache, tuning, test = fusion_inputs(data_dir, root)
+    prior_metrics = json.loads((cache / "metrics.json").read_text())
+    fixed_weight = prior_metrics["fixed_weight"]
+    vote_weight = prior_metrics["chosen_settings"]["geometric_consensus"]
     tuning_scores, _ = evaluate(cache / "tuning", tuning, fixed_weight, vote_weight, SETTINGS)
     means = tuning_scores.mean(axis=0)
     np.testing.assert_allclose(means[0], prior_metrics["chosen_tuning_mean_iou"]["geometric_consensus"],

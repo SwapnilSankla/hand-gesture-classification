@@ -712,6 +712,21 @@ Start with the cached selection trial. Leave the detector, candidate boxes, and 
 
 Fusion gained 0.0038 mean IoU, with a paired 95% user-bootstrap interval of +0.0019 to +0.0057. At IoU ≥ 0.5 it recovered 40 misses and lost 20 hits. At IoU ≥ 0.75 it recovered 100 and lost 88. Per-photo boxes and scores are in the completed reranker's `vote_fusion/` directory.
 
+#### Test edge snapping after box fusion
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_fusion_edge_snap
+```
+
+Start with the saved fusion run. Search for a parallel grayscale edge near each side of the fused box. A candidate edge must have a gradient in the direction perpendicular to the side and meet the strength cutoff along at least 40% of the middle of the side being checked. Tune the search width and strength on the same 1,000 photos, including zero movement. The tuning set preferred zero movement at 0.6237 mean IoU. The best moving setting used a search radius of 4% of the box dimension and a minimum gradient of 0.06 on intensities scaled to [0, 1]. It scored 0.6221 on tuning.
+
+| Method on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Box fusion | **0.6269** | **78.20% (1,564/2,000)** | **42.20% (844/2,000)** |
+| Box fusion + best moving edge snap | 0.6255 | 78.05% (1,561/2,000) | 41.75% (835/2,000) |
+
+The edge snap moved 431 boxes. It reduced mean IoU by 0.0014, with a paired 95% user-bootstrap interval for the change of −0.0018 to −0.0010. Keep box fusion as the reference. Coordinates and paired scores are in the completed reranker's `fusion_edge_snap/` directory.
+
 ## Track B baseline
 
 ### 1. Prepare the data
