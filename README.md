@@ -451,6 +451,23 @@ The test run keeps the original proposal and classifier pick for each of the sam
 
 The edge regressors trained on 781,830 first-pass boxes from 62,134 photos. The extra pass moved 97 selected boxes above the IoU threshold and 16 below it. The paired 95% user-bootstrap interval for the selected mean-IoU gain was +0.0345 to +0.0403. Best available mean IoU rose by 0.0444, and 1,798 photos had a candidate at IoU ≥ 0.5, up from 1,744.
 
+#### Add a third pass from two-pass crops
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_edge_refinement --third-pass
+```
+
+Fit a copy of the second-pass edge regressors for each fold using candidates from the other folds. Use these copies with the corresponding first-pass refiners to create two-pass training boxes. Keep candidates with IoU of at least 0.25 after each training pass, then extract fresh HOG and colour features around the two-pass box and learn a new set of edge offsets. Keep the same 25% per-edge movement limit.
+
+On the same 2,000 test photos, use the saved first and second passes and keep the original classifier's candidate index. Verify that both earlier stages reproduce their saved results. Checkpoints and paired scores are in `artifacts/track_a_edge_refinement_third/`.
+
+| Refiner on the same 2,000 test photos | Selected mean IoU | Selected share at IoU ≥ 0.5 | Best available mean IoU |
+| --- | ---: | ---: | ---: |
+| Two passes | 0.4807 | 59.20% (1,184/2,000) | 0.7288 |
+| Three passes | **0.4990** | **60.35% (1,207/2,000)** | **0.7511** |
+
+The third-pass regressors trained on 773,968 two-pass boxes from 61,985 photos. The third pass moved 29 selected boxes above the threshold and six below it. The paired 95% user-bootstrap interval for the selected mean-IoU gain was +0.0168 to +0.0198. Best available mean IoU rose by 0.0223, and 1,816 photos had a candidate at IoU ≥ 0.5, up from 1,798.
+
 ## Track B baseline
 
 ### 1. Prepare the data
