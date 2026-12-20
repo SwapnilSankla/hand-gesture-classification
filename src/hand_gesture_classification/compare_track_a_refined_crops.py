@@ -12,13 +12,12 @@ from random import Random
 import joblib
 import numpy as np
 from PIL import Image
-from sklearn.ensemble import HistGradientBoostingRegressor
 from threadpoolctl import threadpool_limits
 
 from .color_contours import candidate_colour_cues
 from .compare_track_a_rerankers import mean_gain_interval, summarize
 from .data import read_annotations, split_by_person
-from .full_track_a_candidates import RANK_FEATURES, REFINER_FEATURES
+from .full_track_a_candidates import DiskBackedRegressor, RANK_FEATURES, REFINER_FEATURES
 from .refine_track_a_boxes import (
     TRAIN_MIN_IOU, anchor_corners, correction_targets, fit_refiners, ious_for_boxes, refine_boxes,
 )
@@ -63,16 +62,16 @@ def fit_fold_refiner(path, files, boxes, folds, excluded):
     return refiners
 
 
-def paired_features(photo, raw, corrected, vectors, colour):
-    both = np.concatenate((raw, corrected))
+def crop_features(photo, boxes, vectors, colour):
     gray = photo.convert("L")
     # Use the same crop transform for both arms and retain identical proposal metadata.
-    hog = np.asarray([crop_hog(gray, box) for box in both])
-    cues = candidate_colour_cues(photo, both, colour)
-    return np.split(np.column_stack((hog, np.tile(vectors[:, -8:], (2, 1)), cues)), 2)
+    all_boxes = np.concatenate(boxes)
+    hog = np.asarray([crop_hog(gray, box) for box in all_boxes])
+    cues = candidate_colour_cues(photo, all_boxes, colour)
+    return np.split(np.column_stack((hog, np.tile(vectors[:, -8:], (len(boxes), 1)), cues)), len(boxes))
 
 
-def crop_training_shard(cache, photos, folds, fold_refiners, colour, start, rows):
+def crop_training_shard(cache, photos, folds, fold_refiners, colour, variants, start, rows):
     with np.load(cache / f"{start:06d}.npz") as shard:
         owners = shard["owners"]
         end = np.searchsorted(owners, start + len(rows))
@@ -80,7 +79,7 @@ def crop_training_shard(cache, photos, folds, fold_refiners, colour, start, rows
         vectors = shard["features"][:end, :REFINER_FEATURES]
         weights = shard["weights"][:end]
     raw = anchor_corners(vectors[:, -5:-1].astype(np.float64))
-    features = {key: np.empty((len(owners), RANK_FEATURES), dtype=np.float32) for key in VARIANTS}
+    features = {key: np.empty((len(owners), RANK_FEATURES), dtype=np.float32) for key in variants}
     targets = np.empty(len(owners))
     edges = np.searchsorted(owners, np.arange(start, start + len(rows) + 1))
     for index, row in enumerate(rows):
@@ -88,9 +87,10 @@ def crop_training_shard(cache, photos, folds, fold_refiners, colour, start, rows
         if group.start == group.stop:
             continue
         corrected = refine_boxes(raw[group], vectors[group], fold_refiners[folds[start + index]])
+        crops = (raw[group], corrected) if len(variants) == 2 else (corrected,)
         with Image.open(image_path(photos, row)) as photo:
-            pair = paired_features(photo, raw[group], corrected, vectors[group], colour)
-        for key, values in zip(VARIANTS, pair, strict=True):
+            values_by_crop = crop_features(photo, crops, vectors[group], colour)
+        for key, values in zip(variants, values_by_crop, strict=True):
             features[key][group] = values
         x, y, w, h = row.box
         targets[group] = ious_for_boxes(corrected, np.array([x, y, x + w, y + h]))
@@ -110,8 +110,8 @@ def fit_scorer(root, name, files, targets, weights):
             matrix[start:start + len(features)] = features
             start += len(features)
     matrix.flush()
-    print(f"Fitting {name} scorer on {len(matrix):,} paired candidates.", flush=True)
-    scorer = HistGradientBoostingRegressor(
+    print(f"Fitting {name} scorer on {len(matrix):,} candidates.", flush=True)
+    scorer = DiskBackedRegressor(
         max_iter=120, min_samples_leaf=40, early_stopping=False, random_state=SEED,
     ).fit(matrix, targets, sample_weight=weights)
     save_model(checkpoint, scorer)
@@ -120,8 +120,8 @@ def fit_scorer(root, name, files, targets, weights):
     return scorer
 
 
-def score_batch(photos, model, scorers, start, rows):
-    scores = np.zeros((len(rows), 4))
+def score_batch(photos, model, scorers, _start, rows):
+    scores = np.zeros((len(rows), len(scorers) + 2))
     detector, settings = model["detector"], model["settings"]
     for index, row in enumerate(rows):
         with Image.open(image_path(photos, row)) as photo:
@@ -132,19 +132,22 @@ def score_batch(photos, model, scorers, start, rows):
             boxes = np.asarray([window.box for window in windows]) / (*photo.size, *photo.size)
             raw, vectors, original, _ = expanded_candidates(photo, boxes, square, model["colour"])
             corrected = refine_boxes(raw, vectors, model["refiners"])
-            pair = paired_features(photo, raw, corrected, vectors, model["colour"])
+            crops = (raw, corrected) if len(scorers) == 2 else (corrected,)
+            values_by_crop = crop_features(photo, crops, vectors, model["colour"])
         x, y, w, h = row.box
         overlaps = ious_for_boxes(corrected, np.array([x, y, x + w, y + h]))
         chosen = [best_ranked_index(model["ranker"], original)]
-        chosen.extend(best_ranked_index(scorer, features) for scorer, features in zip(scorers, pair, strict=True))
+        chosen.extend(
+            best_ranked_index(scorer, features) for scorer, features in zip(scorers, values_by_crop, strict=True)
+        )
         scores[index] = (*overlaps[chosen], overlaps.max())
     return {"scores": scores}
 
 
-def write_comparison(root, saved, scores, training_photos, targets):
-    columns = ("current", *VARIANTS, "best_refined_candidate")
+def write_comparison(root, saved, scores, training_photos, targets, variants):
+    columns = ("current", *variants, "best_refined_candidate")
     recorded = [[float(row["train_full_iou"]), float(row["best_refined_iou"])] for row in saved]
-    np.testing.assert_allclose(scores[:, [0, 3]], recorded, atol=1e-12, rtol=1e-10)
+    np.testing.assert_allclose(scores[:, [0, -1]], recorded, atol=1e-12, rtol=1e-10)
     users = [row["user_id"] for row in saved]
     report = {
         "scorer_training_photos": training_photos,
@@ -152,9 +155,10 @@ def write_comparison(root, saved, scores, training_photos, targets):
         "test_photos": len(saved),
         "test_users": len(set(users)),
         **{name: summarize(values) for name, values in zip(columns, scores.T, strict=True)},
-        "refined_vs_original_mean_iou_ci_95_by_user": mean_gain_interval(scores[:, 2] - scores[:, 1], users, SEED),
-        "refined_vs_current_mean_iou_ci_95_by_user": mean_gain_interval(scores[:, 2] - scores[:, 0], users, SEED),
+        "refined_vs_current_mean_iou_ci_95_by_user": mean_gain_interval(scores[:, -2] - scores[:, 0], users, SEED),
     }
+    if "original_crop" in variants:
+        report["refined_vs_original_mean_iou_ci_95_by_user"] = mean_gain_interval(scores[:, 2] - scores[:, 1], users, SEED)
     temporary = root / "predictions.csv.tmp"
     with temporary.open("w", encoding="utf-8", newline="") as output:
         writer = csv.writer(output)
@@ -171,6 +175,19 @@ def read_arrays(files, field):
         with np.load(file) as shard:
             arrays.append(shard[field])
     return np.concatenate(arrays)
+
+
+def reusable_run(previous, config):
+    if previous is None or not (previous / "run.json").is_file():
+        return None, {}
+    prior = json.loads((previous / "run.json").read_text())
+    if prior != (config | {"scorer_training_photos": SCORER_TRAIN_PHOTOS}):
+        raise ValueError("The earlier crop run comes from a different full model or split.")
+    if not all((previous / f"refiner_fold_{fold + 1}.joblib").is_file() for fold in range(3)):
+        return None, {}
+    complete = range(0, SCORER_TRAIN_PHOTOS - SHARD_PHOTOS + 1, SHARD_PHOTOS)
+    paths = {start: previous / "training" / f"{start:06d}.npz" for start in complete}
+    return previous, {start: path for start, path in paths.items() if path.is_file()}
 
 
 def run(args):
@@ -192,8 +209,10 @@ def run(args):
     files = [cache / f"{start:06d}.npz" for start in range(0, len(train), SHARD_PHOTOS)]
     if not all(file.is_file() for file in files):
         raise ValueError("The full-run training candidate cache is incomplete.")
+    training = train if args.full_training else train[:SCORER_TRAIN_PHOTOS]
+    variants = ("refined_crop",) if args.full_training else VARIANTS
     config = {
-        "source": str(source.resolve()), "data": metadata, "scorer_training_photos": SCORER_TRAIN_PHOTOS,
+        "source": str(source.resolve()), "data": metadata, "scorer_training_photos": len(training),
         "model_sha256": hashlib.sha256(model_path.read_bytes()).hexdigest(),
         "test_sha256": hashlib.sha256((source / "predictions.csv").read_bytes()).hexdigest(),
     }
@@ -201,32 +220,37 @@ def run(args):
     if run_config.exists() and json.loads(run_config.read_text()) != config:
         raise ValueError("The saved checkpoints belong to a different comparison.")
     save_json(run_config, config)
+    prior, reusable = reusable_run(args.reuse_dir, config) if args.full_training else (None, {})
     folds = person_fold_assignments(train, SEED)
     boxes = np.asarray([row.box for row in train])
     with threadpool_limits(limits=args.workers, user_api="openmp"):
         fold_refiners = tuple(
-            fit_fold_refiner(root / f"refiner_fold_{fold + 1}.joblib", files, boxes, folds, fold)
+            fit_fold_refiner((prior or root) / f"refiner_fold_{fold + 1}.joblib", files, boxes, folds, fold)
             for fold in range(3)
         )
     photos = args.data_dir / "photos/train"
-    training = train[:SCORER_TRAIN_PHOTOS]
     shards = feature_shards(root, "training", training, args.workers, partial(
-        crop_training_shard, cache, photos, folds, fold_refiners, model["colour"],
-    ))
+        crop_training_shard, cache, photos, folds, fold_refiners, model["colour"], variants,
+    ), reusable=reusable)
     targets, weights = (read_arrays(shards, key) for key in ("targets", "weights"))
     with threadpool_limits(limits=args.workers, user_api="openmp"):
-        scorers = tuple(fit_scorer(root, key, shards, targets, weights) for key in VARIANTS)
+        scorers = tuple(fit_scorer(root, key, shards, targets, weights) for key in variants)
     test_shards = feature_shards(root, "test", test_rows, args.workers, partial(score_batch, photos, model, scorers))
-    write_comparison(root, saved, read_arrays(test_shards, "scores"), len(training), targets)
+    write_comparison(root, saved, read_arrays(test_shards, "scores"), len(training), targets, variants)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--full-dir", type=Path, default=Path("artifacts/track_a_full"))
-    parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_a_refined_crops"))
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--full-training", action="store_true", help="Fit only the corrected-crop scorer on the complete split.")
+    parser.add_argument("--reuse-dir", type=Path, default=Path("artifacts/track_a_refined_crops"))
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
+    if args.output_dir is None:
+        name = "track_a_refined_crops_full" if args.full_training else "track_a_refined_crops"
+        args.output_dir = Path("artifacts") / name
     if args.workers < 1 or args.output_dir.resolve() == args.full_dir.resolve():
         parser.error("Use at least one worker and an output directory separate from the full run.")
     args.output_dir.mkdir(parents=True, exist_ok=True)

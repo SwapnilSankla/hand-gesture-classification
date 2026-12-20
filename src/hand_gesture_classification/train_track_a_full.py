@@ -53,11 +53,13 @@ def save_json(path: Path, value: dict) -> None:
 
 def feature_shards(
     root: Path, name: str, rows: list[HandAnnotation], workers: int, build: Callable,
+    reusable: dict[int, Path] | None = None,
 ) -> list[Path]:
     folder = root / name
     folder.mkdir(exist_ok=True)
     starts = range(0, len(rows), SHARD_PHOTOS)
-    paths = [folder / f"{start:06d}.npz" for start in starts]
+    reusable = reusable or {}
+    paths = [reusable.get(start, folder / f"{start:06d}.npz") for start in starts]
     missing = [
         (start, path) for start, path in zip(starts, paths, strict=True) if not path.is_file()
     ]

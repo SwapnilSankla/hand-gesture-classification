@@ -418,6 +418,22 @@ The test uses the frozen full-data detector, proposals, and refiner for all thre
 
 Both regressors trained on the same 689,012 candidates. Refreshing the crop gained 0.0475 mean IoU and 7.05 percentage points at the threshold. The paired 95% user-bootstrap interval for mean IoU was +0.0378 to +0.0575 versus the original-crop regressor and −0.0176 to +0.0029 versus the current full-data classifier.
 
+#### Train the corrected-crop scorer on all 65,656 photos
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_refined_crops --full-training
+```
+
+The full run reuses the same fold refiners and complete feature batches from the 10,000-photo comparison when their source model and split match. It computes only corrected-crop features for the remaining cached proposals, keeps the same regression settings and candidate weights, and bins a disk-backed matrix in batches. The saved full-data detector and inference refiner are shared by both ranking methods on the exact same 2,000 test photos. Results are in `artifacts/track_a_refined_crops_full/`.
+
+| Scorer on the same 2,000 test photos | Training photos | Mean IoU | Share at IoU ≥ 0.5 |
+| --- | ---: | ---: | ---: |
+| Current threshold classifier | 65,656 | **0.4434** | **55.15% (1,103/2,000)** |
+| Corrected-crop IoU regressor | 10,000 | 0.4360 | 52.80% (1,056/2,000) |
+| Corrected-crop IoU regressor | 65,656 | 0.4357 | 52.50% (1,050/2,000) |
+
+The full regressor used 4,525,609 candidates. Compared with the current classifier, 160 photos crossed above the IoU threshold and 213 fell below it. The paired 95% user-bootstrap interval for the mean-IoU difference was −0.0181 to +0.0029. The full regressor also scored 0.0003 lower in mean IoU than the 10,000-photo regressor on this test set.
+
 ## Track B baseline
 
 ### 1. Prepare the data

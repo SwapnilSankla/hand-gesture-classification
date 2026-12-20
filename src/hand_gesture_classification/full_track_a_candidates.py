@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 
 from .color_contours import ContourSettings, candidate_colour_cues
 from .data import HandAnnotation
@@ -27,7 +27,7 @@ REFINER_FEATURES = 449
 BIN_ROWS = 32_768
 
 
-class DiskBackedRanker(HistGradientBoostingClassifier):
+class ChunkedHistogramBinning:
     """Apply sklearn's fitted histogram bins in row chunks before regular tree fitting."""
 
     def _bin_data(self, X, sample_weight, is_training_data):
@@ -39,6 +39,14 @@ class DiskBackedRanker(HistGradientBoostingClassifier):
             chunk = slice(start, start + BIN_ROWS)
             binned[chunk] = self._bin_mapper.transform(X[chunk])
         return binned
+
+
+class DiskBackedRanker(ChunkedHistogramBinning, HistGradientBoostingClassifier):
+    pass
+
+
+class DiskBackedRegressor(ChunkedHistogramBinning, HistGradientBoostingRegressor):
+    pass
 
 
 def candidate_features(
