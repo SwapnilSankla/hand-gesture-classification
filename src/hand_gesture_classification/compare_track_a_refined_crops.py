@@ -120,18 +120,26 @@ def fit_scorer(root, name, files, targets, weights):
     return scorer
 
 
+def full_model_candidates(photo, model):
+    detector, settings = model["detector"], model["settings"]
+    windows = shortlist(photo, detector, settings["shortlist_limit"], settings["nms_iou"])
+    if not windows:
+        return None
+    square = ranking_features(windows, photo.size, settings["hog_grid"])
+    boxes = np.asarray([window.box for window in windows]) / (*photo.size, *photo.size)
+    raw, vectors, original, _ = expanded_candidates(photo, boxes, square, model["colour"])
+    corrected = refine_boxes(raw, vectors, model["refiners"])
+    return raw, vectors, original, corrected
+
+
 def score_batch(photos, model, scorers, _start, rows):
     scores = np.zeros((len(rows), len(scorers) + 2))
-    detector, settings = model["detector"], model["settings"]
     for index, row in enumerate(rows):
         with Image.open(image_path(photos, row)) as photo:
-            windows = shortlist(photo, detector, settings["shortlist_limit"], settings["nms_iou"])
-            if not windows:
+            candidates = full_model_candidates(photo, model)
+            if candidates is None:
                 continue
-            square = ranking_features(windows, photo.size, settings["hog_grid"])
-            boxes = np.asarray([window.box for window in windows]) / (*photo.size, *photo.size)
-            raw, vectors, original, _ = expanded_candidates(photo, boxes, square, model["colour"])
-            corrected = refine_boxes(raw, vectors, model["refiners"])
+            raw, vectors, original, corrected = candidates
             crops = (raw, corrected) if len(scorers) == 2 else (corrected,)
             values_by_crop = crop_features(photo, crops, vectors, model["colour"])
         x, y, w, h = row.box

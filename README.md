@@ -434,6 +434,23 @@ The full run reuses the same fold refiners and complete feature batches from the
 
 The full regressor used 4,525,609 candidates. Compared with the current classifier, 160 photos crossed above the IoU threshold and 213 fell below it. The paired 95% user-bootstrap interval for the mean-IoU difference was −0.0181 to +0.0029. The full regressor also scored 0.0003 lower in mean IoU than the 10,000-photo regressor on this test set.
 
+#### Add a second pass for box edges
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_edge_refinement
+```
+
+Use the full corrected-crop feature cache and the fold-specific first-pass refiners. Train on first-pass boxes that overlap the annotation by at least 0.25 IoU. Four regressors predict left, top, right, and bottom offsets from the corrected-crop features. Horizontal offsets are fractions of the first-pass width, and vertical offsets are fractions of its height. Each edge can move by up to 25% of that dimension.
+
+The test run keeps the original proposal and classifier pick for each of the same 2,000 photos. It applies the extra pass to every candidate, compares the box selected by the fixed classifier, and measures the highest achievable IoU within each version of the shortlist. Checkpoints and paired scores are in `artifacts/track_a_edge_refinement/`.
+
+| Refiner on the same 2,000 test photos | Selected mean IoU | Selected share at IoU ≥ 0.5 | Best available mean IoU |
+| --- | ---: | ---: | ---: |
+| Current one-pass refiner | 0.4434 | 55.15% (1,103/2,000) | 0.6844 |
+| One extra edge-refinement pass | **0.4807** | **59.20% (1,184/2,000)** | **0.7288** |
+
+The edge regressors trained on 781,830 first-pass boxes from 62,134 photos. The extra pass moved 97 selected boxes above the IoU threshold and 16 below it. The paired 95% user-bootstrap interval for the selected mean-IoU gain was +0.0345 to +0.0403. Best available mean IoU rose by 0.0444, and 1,798 photos had a candidate at IoU ≥ 0.5, up from 1,744.
+
 ## Track B baseline
 
 ### 1. Prepare the data
