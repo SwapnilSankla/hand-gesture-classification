@@ -18,6 +18,7 @@ from .compare_track_a_context_detector_rerank import candidate_shard, score_batc
 from .compare_track_a_detector_context import TRAIN_PHOTOS
 from .compare_track_a_edge_refinement import EDGES, digest
 from .compare_track_a_final_crop_blend import TUNING_PHOTOS, WEIGHTS, load_edges
+from .compare_track_a_fused_shortlist import fused_shortlist_trial
 from .compare_track_a_refined_crops import fit_scorer, read_arrays
 from .compare_track_a_rerankers import mean_gain_interval, summarize
 from .data import read_annotations, split_by_person
@@ -294,6 +295,9 @@ def run(args):
     if args.selection_trials:
         selection_trial(root, saved, rows, tuning, test_args, tune_args, args.workers, args.tune_only)
         return
+    if args.fused_shortlist:
+        fused_shortlist_trial(root, saved, rows, tuning, test_args, tune_args, args.workers)
+        return
     tune_files = feature_shards(root, "tuning", tuning, args.workers, partial(
         score_batch, *tune_args, np.asarray(WEIGHTS),
     ))
@@ -330,8 +334,10 @@ def main():
                         help="Extend the reranker sample using the completed full-data detector.")
     parser.add_argument("--prepare-only", action="store_true", help="Stop after caching the additional detector windows.")
     parser.add_argument("--external-memory", action="store_true", help="Keep the full detector's quantized matrix on disk.")
-    parser.add_argument("--detector-score-blend", action="store_true", help="Evaluate adding the boosted detector's rank to the saved blend.")
-    parser.add_argument("--selection-trials", action="store_true", help="Compare final-box rules on the completed expanded reranker.")
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--detector-score-blend", action="store_true", help="Evaluate adding the boosted detector's rank to the saved blend.")
+    comparison.add_argument("--selection-trials", action="store_true", help="Compare final-box rules on the completed expanded reranker.")
+    comparison.add_argument("--fused-shortlist", action="store_true", help="Rescore the top five fused boxes in a completed fusion run.")
     parser.add_argument("--tune-only", action="store_true", help="Tune the comparison without evaluating the test photos.")
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
@@ -357,6 +363,8 @@ def main():
         parser.error("Complete the corresponding boosted blend before running this comparison.")
     if args.selection_trials and (not expanded_reranker or not (args.output_dir / "metrics.json").is_file()):
         parser.error("--selection-trials requires a completed expanded reranker.")
+    if args.fused_shortlist and (not expanded_reranker or not (args.output_dir / "vote_fusion/metrics.json").is_file()):
+        parser.error("--fused-shortlist requires a completed box fusion run on the expanded reranker.")
     if args.tune_only and not (args.detector_score_blend or args.selection_trials):
         parser.error("--tune-only requires a score comparison mode.")
     if args.workers < 1:

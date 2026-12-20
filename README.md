@@ -727,6 +727,24 @@ Start with the saved fusion run. Search for a parallel grayscale edge near each 
 
 The edge snap moved 431 boxes. It reduced mean IoU by 0.0014, with a paired 95% user-bootstrap interval for the change of −0.0018 to −0.0010. Keep box fusion as the reference. Coordinates and paired scores are in the completed reranker's `fusion_edge_snap/` directory.
 
+#### Rescore the five strongest fused boxes
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_boosted_rerank \
+  --full-training --reranker-training-photos 30000 --fused-shortlist
+```
+
+Start with the completed box fusion run. Keep the detector, refiners, and original geometric vote fixed. Take the five highest voting boxes from distinct detector windows, apply the existing fusion rule to each, and recompute the crop score from each fused box and its 2× context. Keep the pre-fusion geometry features that the crop model was trained to use. An update weight of zero reproduces the saved fused winner. An update weight of one replaces the original crop score and retains the classifier and geometric agreement scores.
+
+On the 1,000 tuning photos, the best fused alternative was available at a mean IoU of 0.6888, compared with 0.6237 for the fused winner. Selecting it with the annotations would rescue 77 misses at IoU ≥ 0.5 and 108 at IoU ≥ 0.75. The crop scorer chose update weight 1.0 on tuning and reached 0.6269 mean IoU. Checkpoints, selected boxes, and paired scores are in the reranker run's `fused_shortlist/` directory.
+
+| Method on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Fusion of the geometric vote's winner | **0.6269** | **78.20% (1,564/2,000)** | **42.20% (844/2,000)** |
+| Fresh crop score on the five fused boxes | 0.6234 | 77.75% (1,555/2,000) | 41.55% (831/2,000) |
+
+Rescoring changed 327 winners and reduced mean IoU by 0.0034, with a paired 95% user-bootstrap interval for the change of −0.0063 to −0.0009. The best of the five fused boxes had 0.6865 mean IoU when chosen using the annotations. Retain fusion of the geometric vote's winner as the reference.
+
 ## Track B baseline
 
 ### 1. Prepare the data

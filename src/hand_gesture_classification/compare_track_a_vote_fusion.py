@@ -27,18 +27,20 @@ SETTINGS = ((0.0, 0.0),) + tuple(
 )
 
 
-def fused_boxes(candidates, fixed_weight, vote_weight, settings):
+def vote_scores(candidates, fixed_weight, vote_weight):
     boxes = candidates[:, :4]
     seeds, classifier, crop = candidates[:, 5:8].T
     base = classifier + fixed_weight * crop
     order = np.argsort(-base, kind="stable")
-    winner = (base + vote_weight * photo_support(boxes, seeds, order)).argmax()
+    return base + vote_weight * photo_support(boxes, seeds, order), distinct_seed_voters(seeds, order)
+
+
+def fuse_candidate(boxes, seeds, voters, winner, settings):
     original = boxes[winner]
     fused = np.repeat(original[None, :], len(settings), axis=0)
     if len(boxes) == 1:
-        return winner, fused
+        return fused
 
-    voters = distinct_seed_voters(seeds, order)
     neighbors = voters[seeds[voters] != seeds[winner]]
     overlaps = ious_for_boxes(boxes[neighbors], original)
     for index, (minimum_iou, fraction) in enumerate(settings):
@@ -46,7 +48,13 @@ def fused_boxes(candidates, fixed_weight, vote_weight, settings):
         if fraction > 0 and eligible.any():
             average = np.average(boxes[neighbors[eligible]], axis=0, weights=overlaps[eligible])
             fused[index] = original + fraction * (average - original)
-    return winner, fused
+    return fused
+
+
+def fused_boxes(candidates, fixed_weight, vote_weight, settings):
+    scores, voters = vote_scores(candidates, fixed_weight, vote_weight)
+    winner = int(scores.argmax())
+    return winner, fuse_candidate(candidates[:, :4], candidates[:, 5], voters, winner, settings)
 
 
 def evaluate(cache, rows, fixed_weight, vote_weight, settings):
