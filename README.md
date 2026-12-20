@@ -670,6 +670,13 @@ uv run --locked python -m hand_gesture_classification.compare_track_a_boosted_re
 
 Start with the completed full-data run. Keep its detector, proposal settings, refiners, and person folds fixed. Retain the original 10,000 reranker photos and add 20,000 photos from training users outside the existing tuning set. Reuse the reference's complete candidate batches and build new batches with the person-held-out models. Refit the classifier, its hard-negative miners, and the final-crop IoU scorer. Select the blend weight on the same 1,000 tuning photos and compare against the 10,000-photo reranker on the same 2,000 test photos. The report checks that the best available IoU matches the reference per photo and counts misses recovered and hits lost at IoU ≥ 0.5. Checkpoints, predictions, and metrics are saved in `artifacts/track_a_boosted_rerank_full_30000/`.
 
+| Reranker training photos | Blend weight | Tuning mean IoU | Test mean IoU | Test share at IoU ≥ 0.5 |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 4 | 0.6065 | 0.6147 | 76.05% (1,521/2,000) |
+| 30,000 | 2 | 0.6128 | 0.6172 | 76.60% (1,532/2,000) |
+
+Of the 30,000 training photos, 29,981 yielded candidates, for a total of 2,108,639 boxes. The larger reranker recovered 65 test misses and lost 54 hits. Its mean-IoU gain was +0.0025, with a paired 95% user-bootstrap interval of −0.0031 to +0.0080. Best available mean IoU remained 0.7958. Among the larger model's 468 misses at IoU ≥ 0.5, 388 had a qualifying box available.
+
 ## Track B baseline
 
 ### 1. Prepare the data
