@@ -904,6 +904,16 @@ Use the same 62,996-photo pool and person folds as the full-data tuning fits. Co
 
 Apply the existing three refinement passes to the five best detector proposals and preserve their detector order. Measure the refined first pick and the best available refined box among those five on the same 1,000 tuning photos. This comparison uses no reranker, fusion, or test photos. Checkpoints and per-photo boxes are in `artifacts/track_a_fine_detector/`.
 
+The coarse and fine detectors use the same 2,196,168 labeled base windows across the 62,996-photo pool. At the matched mining budget, the fine detector improved refined top-1 mean IoU by 0.0427 and best-of-top-five mean IoU by 0.0279. The paired 95% user-bootstrap intervals were +0.0236 to +0.0618 and +0.0147 to +0.0415, respectively.
+
+| Direct detector on the same 1,000 tuning photos | Refined top-1 mean IoU | Best-of-top-five refined mean IoU |
+| --- | ---: | ---: |
+| Coarse 4×4 detector | 0.3788 | 0.6042 |
+| Fine 8×8 + normalized gradients, matched mining budget | 0.4216 | 0.6321 |
+| Fine 8×8 + normalized gradients, larger hard-negative bank | **0.4783** | **0.6625** |
+
+The larger bank grew from about 6,100 to 24,500 hard-negative windows per fold. It added 0.0568 refined top-1 mean IoU and 0.0304 best-of-top-five mean IoU over the matched-bank fine detector. The paired 95% user-bootstrap intervals were +0.0414 to +0.0724 and +0.0209 to +0.0401. The notebook's IoU reproduced all 6,000 saved box scores.
+
 ## Track B baseline
 
 ### 1. Prepare the data
