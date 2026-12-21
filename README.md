@@ -979,6 +979,26 @@ Increasing the verifier's tree capacity and subsampling on the same 75,619 cache
 
 The deeper verifier gained +0.0186 mean IoU over the fine combined baseline (95% user-bootstrap CI: +0.0127 to +0.0244), recovering 82 misses and losing 39 at IoU ≥ 0.5, and recovering 83 and losing 27 at IoU ≥ 0.75.
 
+#### Include foreground and appearance scores in geometric voting and box fusion
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_hand_appearance \
+  --unified-voting \
+  --reuse-verifier artifacts/track_a_hand_appearance_xgb400 \
+  --reuse-training-dir artifacts/track_a_hand_appearance \
+  --n-estimators 400 --max-depth 6 --learning-rate 0.05 --subsample 0.8 \
+  --output-dir artifacts/track_a_hand_appearance_unified_vote
+```
+
+Reusing the deeper verifier, including both `foreground` and `verifier` inside `distinct_seed_voters`, `photo_support`, and `fuse_candidate` raised tuning mean IoU from 0.6592 to 0.6659 (at `w=2`) and test mean IoU to **0.6686**.
+
+| Full-data pipeline on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Fine combined + deeper verifier (`n=400, d=6`) | 0.6635 | 83.05% (1,661/2,000) | 47.40% (948/2,000) |
+| Unified voting + box fusion (`w=2`) | **0.6686** | **83.50% (1,670/2,000)** | **48.70% (974/2,000)** |
+
+Unified voting gained +0.0237 mean IoU over the fine combined baseline (95% user-bootstrap CI: +0.0181 to +0.0294), recovering 87 misses and losing 35 at IoU ≥ 0.5, and recovering 124 and losing 42 at IoU ≥ 0.75.
+
 ## Track B baseline
 
 ### 1. Prepare the data

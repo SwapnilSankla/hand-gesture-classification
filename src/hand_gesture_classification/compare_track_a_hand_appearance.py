@@ -29,6 +29,7 @@ from .rerank_track_a_rectangles import load_predictions
 from .track_a_direct_rectangles import FineChannelMap
 from .track_a_foreground_map import proposal_foreground
 from .track_a_full_combined_finish import COORDINATES, WEIGHT_GRID
+from .track_a_selection_trials import distinct_seed_voters, photo_support
 from .train_track_a import image_path
 from .train_track_a_full import SEED, SHARD_PHOTOS, feature_shards, save_json, save_model
 
@@ -100,7 +101,7 @@ def fit_verifier(root, files, workers, *, n_estimators=160, max_depth=5, learnin
 
 
 def score_batch(photos, settings, colour, selectors, blend, fusion, vote_weight, verifier,
-                detectors, refiners, folds, weights, _start, rows):
+                detectors, refiners, folds, weights, unified_voting, _start, rows):
     scores = np.zeros((len(rows), len(weights)))
     boxes = np.zeros((len(rows), len(weights), 4))
     ranks = np.zeros((len(rows), len(weights)), dtype=np.int16)
@@ -130,12 +131,28 @@ def score_batch(photos, settings, colour, selectors, blend, fusion, vote_weight,
         overlaps = ious_for_boxes(refined, truth)[order]
         coverage[i] = [overlaps[:k].max() for k in TOP_K]
         counts[i] = hog_count, len(refined) - hog_count
-        winners = np.argmax(baseline[:, None] + verify[:, None] * np.asarray(weights), axis=0)
-        ranks[i] = positions[winners]
-        for winner in np.unique(winners):
-            fused = fuse_candidate(refined, seeds, voters, winner, (fusion,))[0]
-            boxes[i, winners == winner] = fused
-            scores[i, winners == winner] = ious_for_boxes(fused[None, :], truth)[0]
+        if not unified_voting:
+            winners = np.argmax(baseline[:, None] + verify[:, None] * np.asarray(weights), axis=0)
+            ranks[i] = positions[winners]
+            for winner in np.unique(winners):
+                fused = fuse_candidate(refined, seeds, voters, winner, (fusion,))[0]
+                boxes[i, winners == winner] = fused
+                scores[i, winners == winner] = ious_for_boxes(fused[None, :], truth)[0]
+        else:
+            for col, weight in enumerate(weights):
+                if weight == 0.0:
+                    winner = int(np.argmax(baseline))
+                    fused = fuse_candidate(refined, seeds, voters, winner, (fusion,))[0]
+                else:
+                    combined = binary + crop_weight * context + foreground_weight * cue + weight * verify
+                    u_order = np.argsort(-combined, kind="stable")
+                    u_voters = distinct_seed_voters(seeds, u_order)
+                    u_scores = combined + vote_weight * photo_support(refined, seeds, u_order)
+                    winner = int(np.argmax(u_scores))
+                    fused = fuse_candidate(refined, seeds, u_voters, winner, (fusion,))[0]
+                ranks[i, col] = positions[winner]
+                boxes[i, col] = fused
+                scores[i, col] = ious_for_boxes(fused[None, :], truth)[0]
     return {"scores": scores, "boxes": boxes, "ranks": ranks, "counts": counts, "coverage": coverage}
 
 
@@ -247,6 +264,7 @@ def run(args):
     config = {"schema": 1, "training_photos": TRAIN_PHOTOS, "weights": list(WEIGHTS),
               "n_estimators": args.n_estimators, "max_depth": args.max_depth,
               "learning_rate": args.learning_rate, "subsample": args.subsample,
+              "unified_voting": args.unified_voting,
               "source_sha256": [digest(path) for path in sources]}
     if manifest.is_file() and json.loads(manifest.read_text()) != config:
         raise ValueError("The verifier checkpoints use different inputs.")
@@ -258,20 +276,32 @@ def run(args):
     fold_detectors = tuple(tuple(map(load_detector, pair)) for pair in detector_folds)
     fold_refiners = tuple((joblib.load(path), (load_edges(second[i]), load_edges(third[i])))
                           for i, path in enumerate(first))
-    if args.reuse_training_dir is not None:
+    if args.reuse_verifier is not None:
+        train_files = sorted((args.reuse_verifier / "training").glob("*.npz"))
+        if not train_files and args.reuse_training_dir is not None:
+            train_files = sorted((args.reuse_training_dir / "training").glob("*.npz"))
+        ious = read_arrays(train_files, "ious")
+        verifier = joblib.load(args.reuse_verifier / "verifier.joblib")
+        print(f"Reusing verifier from {args.reuse_verifier / 'verifier.joblib'}.", flush=True)
+    elif args.reuse_training_dir is not None:
         train_files = sorted((args.reuse_training_dir / "training").glob("*.npz"))
         if not train_files:
             raise ValueError(f"No training shards found in {args.reuse_training_dir / 'training'}")
         print(f"Reusing {len(train_files)} training shards from {args.reuse_training_dir}.", flush=True)
+        verifier, ious = fit_verifier(
+            root, train_files, args.workers,
+            n_estimators=args.n_estimators, max_depth=args.max_depth,
+            learning_rate=args.learning_rate, subsample=args.subsample,
+        )
     else:
         train_files = feature_shards(root, "training", training, args.workers, partial(
             training_batch, photos, settings, colour, fold_detectors, fold_refiners, folds,
         ))
-    verifier, ious = fit_verifier(
-        root, train_files, args.workers,
-        n_estimators=args.n_estimators, max_depth=args.max_depth,
-        learning_rate=args.learning_rate, subsample=args.subsample,
-    )
+        verifier, ious = fit_verifier(
+            root, train_files, args.workers,
+            n_estimators=args.n_estimators, max_depth=args.max_depth,
+            learning_rate=args.learning_rate, subsample=args.subsample,
+        )
     training_metrics = {
         "training_photos": int(read_arrays(train_files, "photos").sum()),
         "training_users": len(users[0]), "training_crops": len(ious), "crop_features": FEATURES,
@@ -280,7 +310,7 @@ def run(args):
     tune_selector = tuple(map(joblib.load, selector_paths[0]))
     tune_files = feature_shards(root, "tuning", tuning, args.workers, partial(
         score_batch, photos, settings, colour, tune_selector, blend, fusion, vote, verifier,
-        fold_detectors, fold_refiners, folds, WEIGHTS,
+        fold_detectors, fold_refiners, folds, WEIGHTS, args.unified_voting,
     ))
     original_tune = [combined / "tuning" / path.name for path in tune_files]
     replay(tune_files, original_tune, WEIGHT_GRID.index(blend))
@@ -291,7 +321,7 @@ def run(args):
     final_refiner = baseline["refiners"], tuple(map(load_edges, edges))
     test_files = feature_shards(root, "test", test, args.workers, partial(
         score_batch, photos, settings, colour, final_selector, blend, fusion, vote, verifier,
-        (final_detector,), (final_refiner,), None, (0.0, tuned["tested_weight"]),
+        (final_detector,), (final_refiner,), None, (0.0, tuned["tested_weight"]), args.unified_voting,
     ))
     original_test = [combined / "test" / f"{start:06d}.npz" for start in range(0, len(test), SHARD_PHOTOS)]
     replay(test_files, original_test, 0)
@@ -311,6 +341,8 @@ def main():
     parser.add_argument("--learning-rate", type=float, default=0.075)
     parser.add_argument("--subsample", type=float, default=1.0)
     parser.add_argument("--reuse-training-dir", type=Path)
+    parser.add_argument("--reuse-verifier", type=Path)
+    parser.add_argument("--unified-voting", action="store_true")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
