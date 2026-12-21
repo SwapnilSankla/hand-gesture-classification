@@ -40,7 +40,7 @@ META_WEIGHTS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0)
 
 
 def build_meta_features(refined, vectors, seeds, hog_count, binary, context, cue, verify,
-                        crop_weight, foreground_weight, vote_weight):
+                        crop_weight, foreground_weight, vote_weight, verifier_weight):
     """Build per-candidate tabular meta-features combining all scores, geometry, and cluster support."""
     n = len(refined)
     left, top, right, bottom = refined.T
@@ -52,7 +52,7 @@ def build_meta_features(refined, vectors, seeds, hog_count, binary, context, cue
     is_direct[hog_count:] = 1.0
     margin = vectors[:, -8]
 
-    combined = binary + crop_weight * context + foreground_weight * cue + VERIFIER_WEIGHT * verify
+    combined = binary + crop_weight * context + foreground_weight * cue + verifier_weight * verify
     order = np.argsort(-combined, kind="stable")
     support = photo_support(refined, seeds, order)
     voters = distinct_seed_voters(seeds, order)
@@ -104,7 +104,7 @@ def build_meta_features(refined, vectors, seeds, hog_count, binary, context, cue
     )).astype(np.float32), combined, support, voters
 
 
-def training_batch(photos, settings, colour, selectors, blend, vote_weight, verifier,
+def training_batch(photos, settings, colour, selectors, blend, vote_weight, verifier_weight, verifier,
                    detectors, refiners, folds, _start, rows):
     features, targets, weights, photo_ids = [], [], [], []
     classifier, scorer, foreground = selectors
@@ -124,7 +124,7 @@ def training_batch(photos, settings, colour, selectors, blend, vote_weight, veri
         context = np.clip(scorer.predict(crops), 0, 1)
         meta_x, _, _, _ = build_meta_features(
             refined, vectors, seeds, hog_count, binary, context, cue, verify,
-            crop_weight, foreground_weight, vote_weight,
+            crop_weight, foreground_weight, vote_weight, verifier_weight,
         )
         truth = truth_corners(np.asarray(row.box))
         ious = ious_for_boxes(refined, truth)
@@ -159,7 +159,7 @@ def fit_meta_ranker(root, files, workers):
     return model, ious
 
 
-def score_batch(photos, settings, colour, selectors, blend, fusion, vote_weight, verifier, meta_ranker,
+def score_batch(photos, settings, colour, selectors, blend, fusion, vote_weight, verifier_weight, verifier, meta_ranker,
                 detectors, refiners, folds, weights, _start, rows):
     scores = np.zeros((len(rows), len(weights)))
     boxes = np.zeros((len(rows), len(weights), 4))
@@ -183,7 +183,7 @@ def score_batch(photos, settings, colour, selectors, blend, fusion, vote_weight,
         context = np.clip(scorer.predict(crops), 0, 1)
         meta_x, combined, support, u_voters = build_meta_features(
             refined, vectors, seeds, hog_count, binary, context, cue, verify,
-            crop_weight, foreground_weight, vote_weight,
+            crop_weight, foreground_weight, vote_weight, verifier_weight,
         )
         base_unified = combined + vote_weight * support
         meta_pred = np.clip(meta_ranker.predict(meta_x), 0, 1)
@@ -217,12 +217,12 @@ def run(args):
     combined = art / "track_a_fine_combined"
     fine = art / "track_a_fine_detector"
     coarse = art / "track_a_full_combined"
-    verifier_dir = art / "track_a_hand_appearance_10k_1200"
+    verifier_dir = args.verifier_dir or (art / "track_a_hand_appearance_10k_1200")
 
-    # Exclude the 10,000 photos used to train the appearance verifier so meta-training has zero leakage.
-    verifier_photos = {row.image_id for row in Random(SEED).sample(clean, VERIFIER_TRAIN_PHOTOS)}
+    # Exclude the photos used to train the appearance verifier so meta-training has zero leakage.
+    verifier_photos = {row.image_id for row in Random(SEED).sample(clean, args.verifier_photos)}
     remaining = [row for row in clean if row.image_id not in verifier_photos]
-    training = Random(SEED + 1).sample(remaining, TRAIN_PHOTOS)
+    training = Random(SEED + 1).sample(remaining, args.train_photos)
 
     previous = load_predictions(verifier_dir / "predictions.csv")
     by_id = {row.image_id: row for row in test}
@@ -247,7 +247,8 @@ def run(args):
     ]
 
     manifest = root / "run.json"
-    config = {"schema": 1, "training_photos": TRAIN_PHOTOS, "weights": list(META_WEIGHTS)}
+    config = {"schema": 1, "training_photos": args.train_photos, "verifier_photos": args.verifier_photos,
+              "verifier_weight": args.verifier_weight, "weights": list(META_WEIGHTS)}
     if manifest.is_file() and json.loads(manifest.read_text()) != config:
         raise ValueError("Existing checkpoints use different settings.")
     save_json(manifest, config)
@@ -263,7 +264,7 @@ def run(args):
     final_selector = tuple(map(joblib.load, selector_paths[1]))
 
     train_files = feature_shards(root, "training", training, args.workers, partial(
-        training_batch, photos, settings, colour, tune_selector, blend, vote, verifier,
+        training_batch, photos, settings, colour, tune_selector, blend, vote, args.verifier_weight, verifier,
         fold_detectors, fold_refiners, folds,
     ))
     meta_ranker, ious = fit_meta_ranker(root, train_files, args.workers)
@@ -274,7 +275,7 @@ def run(args):
     }
 
     tune_files = feature_shards(root, "tuning", tuning, args.workers, partial(
-        score_batch, photos, settings, colour, tune_selector, blend, fusion, vote, verifier, meta_ranker,
+        score_batch, photos, settings, colour, tune_selector, blend, fusion, vote, args.verifier_weight, verifier, meta_ranker,
         fold_detectors, fold_refiners, folds, META_WEIGHTS,
     ))
     tune_scores = read_arrays(tune_files, "scores").mean(axis=0)
@@ -292,7 +293,7 @@ def run(args):
     final_detector = tuple(map(load_detector, detector_pair))
     final_refiner = baseline["refiners"], tuple(map(load_edges, edges))
     test_files = feature_shards(root, "test", test, args.workers, partial(
-        score_batch, photos, settings, colour, final_selector, blend, fusion, vote, verifier, meta_ranker,
+        score_batch, photos, settings, colour, final_selector, blend, fusion, vote, args.verifier_weight, verifier, meta_ranker,
         (final_detector,), (final_refiner,), None, (0.0, tune_report["tested_weight"]),
     ))
     before, after = read_arrays(test_files, "scores").T
@@ -336,6 +337,10 @@ def main():
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_a_meta_ranker"))
     parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--verifier-dir", type=Path)
+    parser.add_argument("--verifier-photos", type=int, default=VERIFIER_TRAIN_PHOTOS)
+    parser.add_argument("--verifier-weight", type=float, default=VERIFIER_WEIGHT)
+    parser.add_argument("--train-photos", type=int, default=TRAIN_PHOTOS)
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     with (args.output_dir / "run.lock").open("a") as lock:

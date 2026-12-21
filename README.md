@@ -1069,6 +1069,24 @@ Scaling the appearance verifier to 25,000 photos (628,493 crops from 7,283 peopl
 
 The 25k verifier gained +0.0572 mean IoU over the fine combined baseline (95% user-bootstrap CI: +0.0491 to +0.0656), recovering 178 misses and losing 41 at IoU ≥ 0.5, and recovering 248 and losing 49 at IoU ≥ 0.75. Deep picks (`rank > 20`) improved 173 photos and worsened 53.
 
+#### Combine the 25k verifier with a 5,000-photo meta-ranker
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_meta_ranker \
+  --verifier-dir artifacts/track_a_hand_appearance_25k --verifier-photos 25000 \
+  --verifier-weight 8.0 --train-photos 5000 \
+  --output-dir artifacts/track_a_meta_ranker_25k
+```
+
+Training the 24-feature meta-ranker on 734,183 candidates from 5,000 leakage-free photos (disjoint from the 25,000 verifier photos, tuning, and test) selected a meta-score blend weight of 8.0, raising tuning mean IoU from 0.6966 to **0.7002** and test mean IoU to **0.7066**.
+
+| Full-data pipeline on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Unified voting + 25k verifier (`w=8`) | 0.7021 | 87.75% (1,755/2,000) | 54.55% (1,091/2,000) |
+| + 5k meta-ranker (`w=8`) | **0.7066** | **87.85% (1,757/2,000)** | **54.65% (1,093/2,000)** |
+
+The meta-ranker gained +0.0044 mean IoU over the 25k verifier (95% user-bootstrap CI: +0.0020 to +0.0071), recovering 18 misses and losing 16 at IoU ≥ 0.5.
+
 ## Track B baseline
 
 ### 1. Prepare the data
