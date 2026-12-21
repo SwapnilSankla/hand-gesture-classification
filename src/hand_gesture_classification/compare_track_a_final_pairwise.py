@@ -34,7 +34,7 @@ SCORE_NAMES = ("context_blend", "pairwise_blend", "best_available")
 
 
 class PhotoGroups(xgb.DataIter):
-    def __init__(self, feature_paths, candidate_root):
+    def __init__(self, feature_paths, candidate_root=None):
         super().__init__(release_data=True)
         self.feature_paths = feature_paths
         self.candidate_root = candidate_root
@@ -47,12 +47,16 @@ class PhotoGroups(xgb.DataIter):
         if self.index >= len(self.feature_paths):
             return False
         path = self.feature_paths[self.index]
-        with np.load(path) as shard, np.load(self.candidate_root / path.name) as candidates:
-            features, targets, weights = (shard[key] for key in ("final_crop", "targets", "weights"))
-            groups = candidates["owners"][:len(targets)]
-            np.testing.assert_array_equal(weights, candidates["weights"][:len(targets)])
+        with np.load(path) as shard:
+            features, targets = (shard[key] for key in ("final_crop", "targets"))
+            if self.candidate_root is None:
+                groups = shard["owners"]
+            else:
+                with np.load(self.candidate_root / path.name) as candidates:
+                    groups = candidates["owners"][:len(targets)]
+                    np.testing.assert_array_equal(shard["weights"], candidates["weights"][:len(targets)])
         start = int(path.stem)
-        if np.any((groups < start) | (groups >= start + SHARD_PHOTOS)) or np.any(groups[1:] < groups[:-1]):
+        if len(groups) != len(targets) or np.any((groups < start) | (groups >= start + SHARD_PHOTOS)) or np.any(groups[1:] < groups[:-1]):
             raise ValueError(f"Rows in {path.name} do not form valid photo groups.")
         relevance = np.minimum(RELEVANCE_STEPS, np.floor(targets * RELEVANCE_STEPS)).astype(np.uint8)
         input_data(data=features, label=relevance, qid=groups)

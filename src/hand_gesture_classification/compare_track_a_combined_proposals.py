@@ -11,6 +11,7 @@ from random import Random
 import joblib
 import numpy as np
 from PIL import Image
+from scipy.stats import rankdata
 from threadpoolctl import threadpool_limits
 
 from .compare_track_a_boosted_rerank import load_detector
@@ -19,6 +20,7 @@ from .compare_track_a_detector_context import TRAIN_PHOTOS
 from .compare_track_a_direct_rectangles import direct_shortlist, rectangle_vectors, refined_crops, refinement_paths
 from .compare_track_a_edge_refinement import EDGES, digest, truth_corners
 from .compare_track_a_final_crop_blend import WEIGHTS, load_edges
+from .compare_track_a_graded_ranker import graded_trial
 from .compare_track_a_refined_crops import fit_scorer, read_arrays
 from .compare_track_a_rerankers import mean_gain_interval
 from .compare_track_a_vote_fusion import fuse_candidate, fusion_inputs, paired_threshold, vote_scores
@@ -102,12 +104,13 @@ def cached_direct(directory, start):
 
 
 def score_batch(photos, detectors, settings, colour, refiners, classifier, scorer, vote_weight, fusion_setting,
-                weights, fold_by_user, direct_cache, start, rows):
+                weights, fold_by_user, direct_cache, start, rows, *, graded_ranker=None, fixed_blend=None):
     coverage = np.zeros((len(rows), 2))
     scores = np.zeros((len(rows), len(weights)))
     choices = np.zeros((len(rows), len(weights), 4))
     source_choices = np.full(scores.shape, -1, dtype=np.int8)
     counts = np.zeros((len(rows), 2), dtype=np.int16)
+    fixed_top = np.zeros((len(rows), 4)) if graded_ranker is not None else None
     cached = None if direct_cache is None else cached_direct(direct_cache, start)
     limit = settings["shortlist_limit"]
     budget = HOG_GROUP_SIZE * limit
@@ -133,20 +136,33 @@ def score_batch(photos, detectors, settings, colour, refiners, classifier, score
             vectors = np.concatenate((hog_vectors, direct_vectors))
             original, refined, appearances = refined_crops(photo, boxes, vectors, colour, refiner)
         truth = truth_corners(np.asarray(row.box))
-        coverage[i] = (ious_for_boxes(boxes, truth).max(), ious_for_boxes(refined, truth).max())
+        refined_iou = ious_for_boxes(refined, truth)
+        coverage[i] = (ious_for_boxes(boxes, truth).max(), refined_iou.max())
         binary = classifier.predict_proba(merged_features(original[:count_hog], original[count_hog:]))[:, 1]
-        context = np.clip(scorer.predict(merged_features(appearances[:count_hog], appearances[count_hog:])), 0, 1)
+        crops = merged_features(appearances[:count_hog], appearances[count_hog:])
+        context = np.clip(scorer.predict(crops), 0, 1)
         seeds = vectors[:, -6].copy()
         seeds[count_hog:] += limit
         candidates = np.column_stack((refined, vectors[:, -8], seeds, binary, context))
-        for column, weight in enumerate(weights):
-            votes, voters = vote_scores(candidates, weight, vote_weight)
+        if graded_ranker is None:
+            rankings = (vote_scores(candidates, weight, vote_weight) for weight in weights)
+        else:
+            baseline_votes, baseline_voters = vote_scores(candidates, fixed_blend, vote_weight)
+            ordered = refined_iou[np.argsort(-baseline_votes, kind="stable")]
+            fixed_top[i] = [ordered[:k].max() for k in (1, 5, 20, len(ordered))]
+            margins = graded_ranker.inplace_predict(crops)
+            percentile = (rankdata(margins, method="average") - 1) / max(1, len(margins) - 1)
+            rankings = ((baseline_votes + weight * percentile, baseline_voters) for weight in weights)
+        for column, (votes, voters) in enumerate(rankings):
             winner = int(votes.argmax())
             final = fuse_candidate(refined, seeds, voters, winner, (fusion_setting,))[0]
             scores[i, column] = ious_for_boxes(final[None, :], truth)[0]
             choices[i, column] = final
             source_choices[i, column] = winner >= count_hog
-    return {"scores": scores, "coverage": coverage, "boxes": choices, "sources": source_choices, "counts": counts}
+    result = {"scores": scores, "coverage": coverage, "boxes": choices, "sources": source_choices, "counts": counts}
+    if fixed_top is not None:
+        result["fixed_top"] = fixed_top
+    return result
 
 
 def inputs(data_dir, art):
@@ -245,6 +261,21 @@ def run(args):
 
     photos = args.data_dir / "photos/train"
     fold_refiners = tuple((joblib.load(path), (load_edges(second[i]), load_edges(third[i]))) for i, path in enumerate(first))
+    if args.graded_ranker:
+        saved = saved_test_rows(test, full / "predictions.csv")
+        by_id = {row.image_id: row for row in test}
+        rows = [by_id[row["image_id"]] for row in saved]
+        tune_batch = partial(
+            score_batch, photos, tuple(map(load_detector, hog_models[1:])), settings, colour, fold_refiners,
+            ranker, scorer, vote_weight, fusion_setting,
+        )
+        test_batch = partial(
+            score_batch, photos, (load_detector(hog_models[0]), load_detector(direct_final)), settings, colour,
+            (model["refiners"], tuple(load_edges(path) for path in final_edges)), ranker, scorer, vote_weight, fusion_setting,
+        )
+        graded_trial(root, files, training, tuning, rows, saved, tune_batch, test_batch, fold_by_user,
+                     direct / "coverage", args.workers)
+        return
     tune = feature_shards(root, "tuning", tuning, args.workers, partial(
         score_batch, photos, tuple(map(load_detector, hog_models[1:])), settings, colour, fold_refiners,
         ranker, scorer, vote_weight, fusion_setting, WEIGHTS, fold_by_user, direct / "coverage",
@@ -284,11 +315,14 @@ def main():
     parser.add_argument("--artifacts", type=Path, default=Path("artifacts"))
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--graded-ranker", action="store_true", help="Compare a photo-grouped graded ranker with the completed combined model.")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
     if args.output_dir is None:
         args.output_dir = args.artifacts / "track_a_combined_proposals"
+    if args.graded_ranker and not (args.output_dir / "metrics.json").is_file():
+        parser.error("Complete the combined proposal run before comparing a graded ranker.")
     args.output_dir.mkdir(exist_ok=True)
     with (args.output_dir / "run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

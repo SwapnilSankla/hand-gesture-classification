@@ -791,6 +791,16 @@ The combined reranker fit 1,014,840 candidates. Tuning selected a crop-score wei
 
 The gain was +0.0114 mean IoU, with a paired 95% user-bootstrap interval of +0.0048 to +0.0180. At IoU ≥ 0.5 the combined model recovered 90 misses and lost 59 hits. Direct rectangles supplied 974 of the final 2,000 winning seeds. Using the annotations to choose the best available refined box would reach 0.8116 mean IoU. The notebook's IoU function reproduced both scored pipelines per photo.
 
+#### Add a photo-grouped graded ranker to the combined pipeline
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_combined_proposals --graded-ranker
+```
+
+Start with the completed combined run. Train an XGBoost NDCG ranker on the cached final-crop and context features, grouping candidates by training photo. The relevance grade is the floor of 20 times the IoU after refinement, with possible grades from 0 to 20. Use linear gains and give each photo group equal weight. Both detectors, the 150-box budget, refiners, existing blend, and fusion settings stay fixed.
+
+Add the graded score as a within-photo percentile to the existing geometric vote. Keep the original fusion neighbors and choose the added score's weight on the same 1,000 tuning photos, including zero. If zero wins, test the best nonzero setting as a diagnostic. Replay the existing fused boxes and candidate ceiling per photo before comparing on the same 2,000 test photos. Checkpoints and paired predictions are in the combined run's `graded_ranker/` directory.
+
 ## Track B baseline
 
 ### 1. Prepare the data

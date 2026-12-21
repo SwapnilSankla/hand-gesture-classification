@@ -77,12 +77,13 @@ def window_subset(shard, folds, excluded):
 
 
 class TrainingProgress(xgb.callback.TrainingCallback):
-    def __init__(self, rounds=ROUNDS):
+    def __init__(self, rounds=ROUNDS, kind="detector"):
         self.rounds = rounds
+        self.kind = kind
 
     def after_iteration(self, model, epoch, evals_log):
         if (epoch + 1) % 50 == 0:
-            print(f"  Fitted {epoch + 1}/{self.rounds} detector trees.", flush=True)
+            print(f"  Fitted {epoch + 1}/{self.rounds} {self.kind} trees.", flush=True)
         return False
 
 
