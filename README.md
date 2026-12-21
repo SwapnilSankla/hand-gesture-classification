@@ -945,6 +945,22 @@ Train an XGBoost regressor to predict candidate IoU from Track B's 28 × 28 gray
 
 The runner checks the original selections, candidate counts, and best available IoUs on both evaluation sets. It writes the verifier, tuning coverage, paired test box coordinates, and test metrics in `artifacts/track_a_hand_appearance/`.
 
+The verifier fit 75,619 crops from 3,000 photos and 1,840 people. Tuning selected an appearance weight of 4, improving fused-box mean IoU from 0.6475 to 0.6534.
+
+| Number of baseline-ranked candidates on the same 1,000 tuning photos | Best available mean IoU | Photos with a candidate at IoU ≥ 0.5 | Photos with a candidate at IoU ≥ 0.75 |
+| ---: | ---: | ---: | ---: |
+| 5 | 0.7177 | 87.3% | 60.2% |
+| 20 | 0.7689 | 91.4% | 71.4% |
+| 50 | 0.8002 | 95.0% | 75.2% |
+| Up to 150 | 0.8107 | 96.9% | 76.0% |
+
+| Full-data pipeline on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Fine combined pipeline | 0.6449 | 80.90% (1,618/2,000) | 44.60% (892/2,000) |
+| Fine combined + Track B appearance verifier (`w=4`) | **0.6557** | **82.00% (1,640/2,000)** | **47.10% (942/2,000)** |
+
+The verifier gained +0.0107 mean IoU (95% user-bootstrap CI: +0.0058 to +0.0158), recovering 63 misses and losing 41 at IoU ≥ 0.5, and recovering 78 and losing 28 at IoU ≥ 0.75.
+
 ## Track B baseline
 
 ### 1. Prepare the data
