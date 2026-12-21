@@ -820,6 +820,16 @@ Keep the combined detector, 150-box budget, refiner, and fusion settings fixed. 
 
 Compare a challenger using geometry and existing scores with the same challenger plus a colour cue. Estimate foreground chroma from the geometric winner's center and background chroma from its surrounding ring. Measure the estimated foreground likelihood in strips just inside and outside each alternative's four sides. Both regressors choose the minimum predicted gain needed to switch on the same 1,000 tuning photos, including an option to keep all original picks. On the same 2,000 test photos, compare all three IoU metrics and count how often choices from rank 21 or lower improve or worsen overlap. Feature caches and paired scores are in the combined run's `challenger/` directory.
 
+The training set had 2,584 people and yielded 437,024 alternatives. On tuning, the geometry and score challenger selected a predicted gain threshold of 0.10 and reached 0.6366 mean IoU. The colour challenger selected zero as its threshold and reached 0.6370. The fixed combined pipeline scored 0.6353. A threshold of zero still requires a positive predicted gain to switch.
+
+| Method on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 | Winners originally ranked 21 or lower |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed combined pipeline | 0.6383 | 79.75% (1,595/2,000) | 43.00% (860/2,000) | 0 |
+| Geometry and score challenger | 0.6402 | 79.95% (1,599/2,000) | 43.10% (862/2,000) | 12 |
+| Challenger with colour | 0.6418 | 80.10% (1,602/2,000) | 43.95% (879/2,000) | 173 |
+
+The geometry and score challenger changed 35 winning proposals. Its 12 deep picks improved six photos, worsened four, and tied two. The colour challenger changed 1,686 winning proposals. Its 173 deep picks improved 68 photos, worsened 80, and tied 25, for a mean change of −0.0171 on that subset. Its overall gain of +0.0035 had a paired 95% user-bootstrap interval of −0.0005 to +0.0076. The notebook's IoU reproduced the scores from the saved box coordinates. Keep the fixed combined pipeline as the reference.
+
 ## Track B baseline
 
 ### 1. Prepare the data
