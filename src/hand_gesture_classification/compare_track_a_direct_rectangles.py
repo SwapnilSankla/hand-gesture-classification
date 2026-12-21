@@ -79,10 +79,14 @@ def coverage_shard(photos, baseline, pilot, detectors, fold_by_user, settings, _
     }
 
 
-def rectangle_vectors(photo, boxes, margins):
+def rectangle_vectors(photo, boxes, margins, indices=None):
+    if indices is None:
+        indices = np.arange(len(boxes))
+    boxes = boxes[indices]
     size = (boxes[:, 2:] - boxes[:, :2]) * photo.size
     ratios = size[:, 0] / size[:, 1]
-    seeds = np.column_stack((margins, margins[0] - margins, np.arange(len(boxes)), np.zeros((len(boxes), 4))))
+    selected = margins[indices]
+    seeds = np.column_stack((selected, margins[0] - selected, indices, np.zeros((len(boxes), 4))))
     return rectangle_features(photo.convert("L"), boxes, seeds, ratios)
 
 

@@ -873,6 +873,18 @@ Of the 3,000 training photos, 2,854 supplied sufficiently clear examples. They y
 
 The foreground vote changed 190 output boxes. The mean-IoU gain was +0.0034, with a paired 95% user-bootstrap interval of +0.0002 to +0.0067. At IoU ≥ 0.5 it recovered 21 misses and lost 12 hits. At IoU ≥ 0.75 it recovered 10 and lost eight. The notebook's IoU reproduced both scores per photo, and per-photo candidate counts and best available IoUs matched the fixed combined pipeline.
 
+#### Scale the combined detector, shared reranker, and foreground map
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_full_combined
+```
+
+Fit the final direct rectangle detector, shared reranker, and foreground map on the full 65,656-photo training split. During tuning, remove all 2,660 photos from the 949 tuning people. Train direct fold detectors for out-of-fold reranker features with those people excluded, and use the existing person-held-out HOG detector and refiners. The 1,000 tuning photos select the crop-score and foreground-score weights. Freeze both weights before fitting the final shared reranker and foreground map with the additional photos and evaluating on the same 2,000 test photos.
+
+The run reuses the original direct detector's complete window batches and the complete HOG candidate batches from its 30,000-photo reranker experiment. To keep the full reranker feasible on the Mac, sample up to 28 proposals per detector source and photo across four IoU bands. Preserve the original HOG sampling weights and adjust each retained box's weight for its probability of selection. Inference keeps the original 150-proposal budget, HOG detector, refinement passes, geometric vote, and fusion rule.
+
+The command resumes from `artifacts/track_a_full_combined/`. Use `--prepare-only` to checkpoint just the direct detector fits. After initialization, the independent foreground feature cache can be built with `--foreground-patches-only`.
+
 ## Track B baseline
 
 ### 1. Prepare the data

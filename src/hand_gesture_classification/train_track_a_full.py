@@ -53,11 +53,11 @@ def save_json(path: Path, value: dict) -> None:
 
 def feature_shards(
     root: Path, name: str, rows: list[HandAnnotation], workers: int, build: Callable,
-    reusable: dict[int, Path] | None = None,
+    reusable: dict[int, Path] | None = None, *, start_offset: int = 0,
 ) -> list[Path]:
     folder = root / name
     folder.mkdir(exist_ok=True)
-    starts = range(0, len(rows), SHARD_PHOTOS)
+    starts = range(start_offset, start_offset + len(rows), SHARD_PHOTOS)
     reusable = reusable or {}
     paths = [reusable.get(start, folder / f"{start:06d}.npz") for start in starts]
     missing = [
@@ -67,7 +67,7 @@ def feature_shards(
     with parallel_config(backend="loky", inner_max_num_threads=1):
         with Parallel(n_jobs=workers, return_as="generator_unordered", batch_size=1) as parallel:
             completed = parallel(
-                delayed(build_shard)(path, start, rows[start:start + SHARD_PHOTOS], build)
+                delayed(build_shard)(path, start, rows[start - start_offset:start - start_offset + SHARD_PHOTOS], build)
                 for start, path in missing
             )
             for index, _ in enumerate(completed, start=1):

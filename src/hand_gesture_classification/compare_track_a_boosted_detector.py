@@ -38,13 +38,15 @@ COLUMNS = ("top_1", "top_5", "top_50", "best_refined", "scan_ms")
 
 
 class WindowBatches(xgb.DataIter):
-    def __init__(self, paths, class_weights, folds=None, excluded=None, cache_prefix=None, feature_width=FEATURE_WIDTH):
+    def __init__(self, paths, class_weights, folds=None, excluded=None, cache_prefix=None, feature_width=FEATURE_WIDTH,
+                 allowed_owners=None):
         super().__init__(release_data=True, cache_prefix=cache_prefix)
         self.paths = paths
         self.class_weights = class_weights
         self.folds = folds
         self.excluded = excluded
         self.feature_width = feature_width
+        self.allowed_owners = allowed_owners
         self.reset()
 
     def reset(self):
@@ -53,7 +55,7 @@ class WindowBatches(xgb.DataIter):
     def next(self, input_data):
         while self.index < len(self.paths):
             with np.load(self.paths[self.index]) as shard:
-                include = window_subset(shard, self.folds, self.excluded)
+                include = window_subset(shard, self.folds, self.excluded, self.allowed_owners)
                 features = shard["features"][include]
                 labels = (shard["labels"][include] > 0).astype(np.uint8)
             self.index += 1
@@ -65,15 +67,16 @@ class WindowBatches(xgb.DataIter):
         return False
 
 
-def window_subset(shard, folds, excluded):
+def window_subset(shard, folds, excluded, allowed_owners=None):
+    allowed = allowed_owners[shard["owners"]] if allowed_owners is not None and "owners" in shard else True
     if excluded is None:
-        return slice(None)
+        return slice(None) if allowed is True else allowed
     if "models" in shard:
         models = shard["models"]
         if "owners" in shard:
-            return (models == excluded + 1) | ((models == -1) & (folds[shard["owners"]] != excluded))
+            return allowed & ((models == excluded + 1) | ((models == -1) & (folds[shard["owners"]] != excluded)))
         return models == excluded + 1
-    return folds[shard["owners"]] != excluded
+    return allowed & (folds[shard["owners"]] != excluded)
 
 
 class TrainingProgress(xgb.callback.TrainingCallback):
@@ -88,11 +91,11 @@ class TrainingProgress(xgb.callback.TrainingCallback):
 
 
 def fit_detector(path, files, workers, *, folds=None, excluded=None, external=False,
-                 feature_width=FEATURE_WIDTH, rounds=ROUNDS):
+                 feature_width=FEATURE_WIDTH, rounds=ROUNDS, allowed_owners=None):
     counts = np.zeros(2, dtype=np.int64)
     for file in files:
         with np.load(file) as shard:
-            labels = shard["labels"][window_subset(shard, folds, excluded)] > 0
+            labels = shard["labels"][window_subset(shard, folds, excluded, allowed_owners)] > 0
             counts += np.bincount(labels.astype(np.uint8), minlength=2)
     if np.any(counts == 0):
         raise ValueError("The cached detector windows need both labels.")
@@ -100,7 +103,9 @@ def fit_detector(path, files, workers, *, folds=None, excluded=None, external=Fa
         print(f"Binning {counts.sum():,} balanced training windows for {path.name}.", flush=True)
         with TemporaryDirectory(dir=path.parent) as scratch:
             cache_prefix = str(Path(scratch) / "windows") if external else None
-            batches = WindowBatches(files, counts.sum() / (2 * counts), folds, excluded, cache_prefix, feature_width)
+            batches = WindowBatches(
+                files, counts.sum() / (2 * counts), folds, excluded, cache_prefix, feature_width, allowed_owners,
+            )
             matrix_type = xgb.ExtMemQuantileDMatrix if external else xgb.QuantileDMatrix
             matrix = matrix_type(batches, max_bin=BOOST_PARAMS["max_bin"], nthread=workers)
             model = xgb.train(

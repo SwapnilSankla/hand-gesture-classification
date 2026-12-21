@@ -60,7 +60,7 @@ def sampling_masks(values, truth):
 
 
 def patch_batch(photos, start, rows):
-    features, labels, weights = [], [], []
+    features, labels, weights, owners = [], [], [], []
     for index, row in enumerate(rows, start=start):
         with Image.open(image_path(photos, row)) as photo:
             grid, values = neighbourhood_features(photo)
@@ -83,10 +83,12 @@ def patch_batch(photos, start, rows):
         labels.append(np.r_[np.ones(len(foreground), dtype=np.int8), np.zeros(len(negative), dtype=np.int8)])
         weights.append(np.r_[np.full(len(foreground), 24 / len(foreground)),
                              np.full(len(negative), 24 / len(negative))])
+        owners.append(np.full(len(foreground) + len(negative), index, dtype=np.int32))
     return {
         "features": np.concatenate(features) if features else np.empty((0, FEATURES), dtype=np.float32),
         "labels": np.concatenate(labels) if labels else np.empty(0, dtype=np.int8),
         "weights": np.concatenate(weights) if weights else np.empty(0),
+        "owners": np.concatenate(owners) if owners else np.empty(0, dtype=np.int32),
         "contributing_photos": np.array([len(features)]),
     }
 
