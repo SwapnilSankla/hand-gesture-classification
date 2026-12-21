@@ -859,6 +859,20 @@ Train a patch classifier on up to 3,000 photos from people outside the combined 
 
 Give existing refined proposals an extra vote based on foreground density inside versus just outside the box and on overlap with the foreground map. Keep the detector, candidate budget, refinement passes, existing vote, and fusion settings fixed. On the same 1,000 tuning photos, compare the best available IoU in the top five and top 20. For settings that improve either shortlist's best available mean IoU, choose the weight with the highest final winning-box mean IoU on tuning. Evaluate the same 2,000 test photos only if a weight clears that shortlist check. Checkpoints and results are under the combined run's `foreground_map/` directory.
 
+Of the 3,000 training photos, 2,854 supplied sufficiently clear examples. They yielded 61,858 foreground and 136,992 background patches. Tuning selected a vote weight of 0.25 and raised winning-box mean IoU from 0.6353 to 0.6364.
+
+| Refined shortlist on the 1,000 tuning photos | Best top-5 mean IoU | Top-5 coverage at IoU ≥ 0.5 | Best top-20 mean IoU | Top-20 coverage at IoU ≥ 0.5 |
+| --- | ---: | ---: | ---: | ---: |
+| Combined ranking | 0.7053 | 86.7% | 0.7649 | 91.0% |
+| Combined ranking + foreground vote | 0.7076 | 86.7% | 0.7659 | 91.1% |
+
+| Method on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Combined pipeline | 0.6383 | 79.75% (1,595/2,000) | 43.00% (860/2,000) |
+| Combined pipeline + foreground vote | **0.6417** | **80.20% (1,604/2,000)** | **43.10% (862/2,000)** |
+
+The foreground vote changed 190 output boxes. The mean-IoU gain was +0.0034, with a paired 95% user-bootstrap interval of +0.0002 to +0.0067. At IoU ≥ 0.5 it recovered 21 misses and lost 12 hits. At IoU ≥ 0.75 it recovered 10 and lost eight. The notebook's IoU reproduced both scores per photo, and per-photo candidate counts and best available IoUs matched the fixed combined pipeline.
+
 ## Track B baseline
 
 ### 1. Prepare the data
