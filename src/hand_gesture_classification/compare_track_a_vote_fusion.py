@@ -35,14 +35,15 @@ def vote_scores(candidates, fixed_weight, vote_weight):
     return base + vote_weight * photo_support(boxes, seeds, order), distinct_seed_voters(seeds, order)
 
 
-def fuse_candidate(boxes, seeds, voters, winner, settings):
+def fuse_candidate(boxes, seeds, voters, winner, settings, *, reference_boxes=None):
     original = boxes[winner]
     fused = np.repeat(original[None, :], len(settings), axis=0)
     if len(boxes) == 1:
         return fused
 
     neighbors = voters[seeds[voters] != seeds[winner]]
-    overlaps = ious_for_boxes(boxes[neighbors], original)
+    reference = boxes if reference_boxes is None else reference_boxes
+    overlaps = ious_for_boxes(reference[neighbors], reference[winner])
     for index, (minimum_iou, fraction) in enumerate(settings):
         eligible = overlaps >= minimum_iou
         if fraction > 0 and eligible.any():

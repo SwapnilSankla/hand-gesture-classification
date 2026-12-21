@@ -77,13 +77,14 @@ def fit_refiners(features: np.ndarray, targets: np.ndarray, seed: int) -> tuple[
 
 
 def refine_boxes(
-    boxes: np.ndarray, features: np.ndarray, models: tuple[HistGradientBoostingRegressor, ...]
+    boxes: np.ndarray, features: np.ndarray, models: tuple[HistGradientBoostingRegressor, ...],
+    *, max_shift: float = MAX_SHIFT, max_size_ratio: float = MAX_SIZE_RATIO,
 ) -> np.ndarray:
     """Refine normalized corner boxes while keeping them inside the image."""
     sizes = boxes[:, 2:] - boxes[:, :2]
     deltas = np.column_stack([model.predict(features) for model in models])
-    centers = (boxes[:, :2] + boxes[:, 2:]) / 2 + np.clip(deltas[:, :2], -MAX_SHIFT, MAX_SHIFT) * sizes
-    log_limit = np.log(MAX_SIZE_RATIO)
+    centers = (boxes[:, :2] + boxes[:, 2:]) / 2 + np.clip(deltas[:, :2], -max_shift, max_shift) * sizes
+    log_limit = np.log(max_size_ratio)
     half = sizes * np.exp(np.clip(deltas[:, 2:], -log_limit, log_limit)) / 2
     return np.hstack((np.maximum(0, centers - half), np.minimum(1, centers + half)))
 

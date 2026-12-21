@@ -830,6 +830,16 @@ The training set had 2,584 people and yielded 437,024 alternatives. On tuning, t
 
 The geometry and score challenger changed 35 winning proposals. Its 12 deep picks improved six photos, worsened four, and tied two. The colour challenger changed 1,686 winning proposals. Its 173 deep picks improved 68 photos, worsened 80, and tied 25, for a mean change of −0.0171 on that subset. Its overall gain of +0.0035 had a paired 95% user-bootstrap interval of −0.0005 to +0.0076. The notebook's IoU reproduced the scores from the saved box coordinates. Keep the fixed combined pipeline as the reference.
 
+#### Refit the final box correction with combined winners fixed
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_combined_proposals --last-refiner
+```
+
+Use the first two existing refinement passes to generate training boxes from the combined pool. The detector and those refiners leave out each training person's fold. The 3,000 training photos come from people outside the combined reranker's training and tuning sets. Train four regressors on fresh crop features, normalized box geometry, pixel aspect ratio, and detector source. Their targets are center shifts relative to the two-pass box size and log width and height changes. Retain boxes at IoU ≥ 0.25 for fitting and give each contributing photo equal total weight.
+
+Replay the original last pass and reranker to freeze the winning proposal, its fusion neighbors and their weights. Compare the original box with the new correction at strengths from zero to one. Select by winning-box mean IoU on the same 1,000 tuning photos and track the best available refined IoU across all proposals before fusion. Report both quantities on the same 2,000 test photos, along with the shares at IoU ≥ 0.5 and IoU ≥ 0.75. Checkpoints and paired predictions are in the combined run's `last_refiner/` directory.
+
 ## Track B baseline
 
 ### 1. Prepare the data

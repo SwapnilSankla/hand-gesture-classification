@@ -86,12 +86,17 @@ def rectangle_vectors(photo, boxes, margins):
     return rectangle_features(photo.convert("L"), boxes, seeds, ratios)
 
 
-def refined_crops(photo, boxes, vectors, colour, refiners):
-    original = np.column_stack((vectors, candidate_colour_cues(photo, boxes, colour)))
+def before_last_refiner(photo, boxes, vectors, colour, refiners):
     first, edges = refiners
     initial = refine_boxes(boxes, vectors, first)
     appearance, = crop_features(photo, (initial,), vectors, colour)
-    refined, appearance = advance(photo, initial, appearance, vectors, colour, edges)
+    return advance(photo, initial, appearance, vectors, colour, edges[:-1])
+
+
+def refined_crops(photo, boxes, vectors, colour, refiners):
+    original = np.column_stack((vectors, candidate_colour_cues(photo, boxes, colour)))
+    intermediate, appearance = before_last_refiner(photo, boxes, vectors, colour, refiners)
+    refined, appearance = advance(photo, intermediate, appearance, vectors, colour, refiners[1][-1:])
     return original, refined, add_context(photo, refined, appearance, vectors, colour)
 
 
