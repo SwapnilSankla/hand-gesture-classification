@@ -1051,6 +1051,24 @@ Train an `XGBRegressor` meta-ranker on 441,370 candidates from 3,000 leakage-fre
 
 The meta-ranker gained +0.0035 mean IoU over the 10k verifier (95% user-bootstrap CI: +0.0008 to +0.0063), recovering 29 misses and losing 19 at IoU ≥ 0.5.
 
+#### Scale the appearance verifier to 25,000 photos (`n_estimators=1600`, `max_depth=8`)
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_hand_appearance \
+  --train-photos 25000 --n-estimators 1600 --max-depth 8 \
+  --learning-rate 0.04 --subsample 0.8 --unified-voting \
+  --output-dir artifacts/track_a_hand_appearance_25k
+```
+
+Scaling the appearance verifier to 25,000 photos (628,493 crops from 7,283 people) with 1,600 depth-8 trees raised tuning mean IoU from 0.6891 to **0.6966** (at `w=8.0`) and test mean IoU to **0.7021**.
+
+| Full-data pipeline on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Unified voting + 10k verifier (`n=1200, d=8`) | 0.6917 | 86.10% (1,722/2,000) | 52.45% (1,049/2,000) |
+| Unified voting + 25k verifier (`n=1600, d=8`) | **0.7021** | **87.75% (1,755/2,000)** | **54.55% (1,091/2,000)** |
+
+The 25k verifier gained +0.0572 mean IoU over the fine combined baseline (95% user-bootstrap CI: +0.0491 to +0.0656), recovering 178 misses and losing 41 at IoU ≥ 0.5, and recovering 248 and losing 49 at IoU ≥ 0.75. Deep picks (`rank > 20`) improved 173 photos and worsened 53.
+
 ## Track B baseline
 
 ### 1. Prepare the data
