@@ -801,6 +801,15 @@ Start with the completed combined run. Train an XGBoost NDCG ranker on the cache
 
 Add the graded score as a within-photo percentile to the existing geometric vote. Keep the original fusion neighbors and choose the added score's weight on the same 1,000 tuning photos, including zero. If zero wins, test the best nonzero setting as a diagnostic. Replay the existing fused boxes and candidate ceiling per photo before comparing on the same 2,000 test photos. Checkpoints and paired predictions are in the combined run's `graded_ranker/` directory.
 
+The ranker trained on 1,014,840 candidates in 10,000 photo groups. On tuning, the fixed blend with fusion scored 0.6353. The best nonzero weight was 0.0625 and scored 0.6351, so tuning retained the fixed blend. Using the annotations to select a refined box before fusion gave 0.7053 mean IoU among the current top five, 0.7649 among the top 20, and 0.8130 across the full proposal pool.
+
+| Pipeline on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Combined proposals + shared reranker + box fusion | 0.6383 | 79.75% (1,595/2,000) | 43.00% (860/2,000) |
+| Combined pipeline + graded vote at 0.0625 | 0.6387 | 79.75% (1,595/2,000) | 42.95% (859/2,000) |
+
+The nonzero weight changed 48 final boxes. The mean-IoU change was +0.0004 with a paired 95% user-bootstrap interval of −0.0007 to +0.0015. The notebook's IoU reproduced both scores per photo. Keep the tuning-selected zero weight as the reference.
+
 ## Track B baseline
 
 ### 1. Prepare the data
