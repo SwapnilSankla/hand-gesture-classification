@@ -124,7 +124,9 @@ def rank_data(
             squares = int(shard["square"][use].sum())
             counts += (squares, len(use) - squares)
     total = int(counts.sum())
-    features = np.lib.format.open_memmap(path, mode="w+", dtype=np.float64, shape=(total, RANK_FEATURES))
+    with np.load(files[0]) as shard:
+        width = shard["features"].shape[1]
+    features = np.lib.format.open_memmap(path, mode="w+", dtype=np.float64, shape=(total, width))
     targets = np.empty(total, dtype=bool)
     weights = np.empty(total)
     starts = [0, int(counts[0])]

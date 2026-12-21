@@ -42,6 +42,14 @@ MINING_PHOTOS = 768
 TOP_K = (5, 50)
 
 
+def refinement_paths(art):
+    edge_root = art / "track_a_edge_refinement_third"
+    first = [art / "track_a_refined_crops" / f"refiner_fold_{i + 1}.joblib" for i in range(3)]
+    second = [edge_root / f"second_pass_fold_{i + 1}" for i in range(3)]
+    third = [art / "track_a_final_crop_blend" / f"third_pass_fold_{i + 1}" for i in range(3)]
+    return first, second, third, (art / "track_a_edge_refinement", edge_root)
+
+
 def direct_shortlist(photo, detector, settings):
     if min(photo.size) < WINDOW_SIZE:
         return np.empty((0, 4)), np.empty(0)
@@ -71,17 +79,24 @@ def coverage_shard(photos, baseline, pilot, detectors, fold_by_user, settings, _
     }
 
 
-def crop_candidates(photo, boxes, margins, colour, refiners):
+def rectangle_vectors(photo, boxes, margins):
     size = (boxes[:, 2:] - boxes[:, :2]) * photo.size
     ratios = size[:, 0] / size[:, 1]
     seeds = np.column_stack((margins, margins[0] - margins, np.arange(len(boxes)), np.zeros((len(boxes), 4))))
-    vectors = rectangle_features(photo.convert("L"), boxes, seeds, ratios)
+    return rectangle_features(photo.convert("L"), boxes, seeds, ratios)
+
+
+def refined_crops(photo, boxes, vectors, colour, refiners):
     original = np.column_stack((vectors, candidate_colour_cues(photo, boxes, colour)))
     first, edges = refiners
     initial = refine_boxes(boxes, vectors, first)
     appearance, = crop_features(photo, (initial,), vectors, colour)
     refined, appearance = advance(photo, initial, appearance, vectors, colour, edges)
     return original, refined, add_context(photo, refined, appearance, vectors, colour)
+
+
+def crop_candidates(photo, boxes, margins, colour, refiners):
+    return refined_crops(photo, boxes, rectangle_vectors(photo, boxes, margins), colour, refiners)
 
 
 def candidate_shard(photos, detectors, folds, settings, colour, refiners, start, rows):
@@ -216,11 +231,7 @@ def run(args):
         raise ValueError("The detector training and tuning users must be disjoint.")
 
     full = art / "track_a_full"
-    edge_root = art / "track_a_edge_refinement_third"
-    first = [art / "track_a_refined_crops" / f"refiner_fold_{i + 1}.joblib" for i in range(3)]
-    second = [edge_root / f"second_pass_fold_{i + 1}" for i in range(3)]
-    third = [art / "track_a_final_crop_blend" / f"third_pass_fold_{i + 1}" for i in range(3)]
-    final_edges = (art / "track_a_edge_refinement", edge_root)
+    first, second, third, final_edges = refinement_paths(art)
     baseline_paths = [art / "track_a_boosted_rerank_full" / f"boosted_fold_{i + 1}.ubj" for i in range(3)]
     pilot_paths = [art / "track_a_boosted_rerank" / f"boosted_fold_{i + 1}.ubj" for i in range(3)]
     reference = previous_root / "vote_fusion"

@@ -772,6 +772,16 @@ The direct reranker used 500,000 boxes and selected a blend weight of 1.0. Mean 
 
 The direct detector found stronger raw windows on tuning, but the best refined box averaged 0.7735 there, versus 0.7964 for full-data HOG. The direct pipeline refines 50 windows. The HOG pipeline expands its squares into rectangle variants before refinement. Keep the existing HOG and fusion pipeline as the reference.
 
+#### Combine HOG and direct rectangles within 150 proposals
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_combined_proposals
+```
+
+Keep both detectors, all three refiners, the geometric vote, and box fusion fixed. Give up to 50 of the HOG reference's 150 refinement slots to direct rectangular windows. Fill the other slots with HOG windows and their rectangle variants in seed-rank order. Give both fitted scores the detector source alongside the existing within-detector rank. Reuse the person-held-out feature caches for the original 10,000 training photos and retain the original weights on the sampled HOG proposals. Person-grouped reranker folds mine hard negatives before the final classifier fit.
+
+Choose the crop-score weight on the same 1,000 tuning photos and compare against the HOG and fusion reference on the same 2,000 person-held-out test photos. The report records the count of proposals per source and guarantees a maximum of 150 per photo. Checkpoints and predictions are saved under `artifacts/track_a_combined_proposals/`.
+
 ## Track B baseline
 
 ### 1. Prepare the data
