@@ -32,6 +32,7 @@ from .full_track_a_candidates import REFINER_FEATURES
 from .refine_track_a_boxes import ious_for_boxes
 from .rerank_track_a import person_fold_assignments, ranking_features
 from .rerank_track_a_rectangles import ASPECT_RATIOS, anchors_from_corners, load_predictions, rectangle_features, rectangular_proposals
+from .track_a_direct_rectangles import ChannelMap
 from .train_track_a import image_path
 from .train_track_a_full import SEED, SHARD_PHOTOS, feature_shards, fit_ranker, mine_ranker_negatives, save_json, saved_test_rows
 
@@ -106,10 +107,11 @@ def cached_direct(directory, start):
         return list(zip(np.split(shard["boxes"], splits), np.split(shard["margins"], splits), strict=True))
 
 
-def combined_windows(photo, hog_detector, direct_detector, settings, direct_data=None):
+def combined_windows(photo, hog_detector, direct_detector, settings, direct_data=None, *, direct_channel_map=ChannelMap):
     limit = settings["shortlist_limit"]
     budget = HOG_GROUP_SIZE * limit
-    direct, margins = direct_shortlist(photo, direct_detector, settings) if direct_data is None else direct_data
+    direct, margins = (direct_shortlist(photo, direct_detector, settings, channel_map=direct_channel_map)
+                       if direct_data is None else direct_data)
     hog, hog_vectors = hog_proposals(photo, hog_detector, settings, budget - len(direct))
     boxes = np.concatenate((hog, direct))
     if len(boxes) > budget:
@@ -123,8 +125,10 @@ def combined_windows(photo, hog_detector, direct_detector, settings, direct_data
     return boxes, vectors, seeds, len(hog)
 
 
-def proposal_features(photo, hog_detector, direct_detector, settings, colour, refiner, direct_data=None):
-    windows = combined_windows(photo, hog_detector, direct_detector, settings, direct_data)
+def proposal_features(photo, hog_detector, direct_detector, settings, colour, refiner, direct_data=None, *,
+                      direct_channel_map=ChannelMap):
+    windows = combined_windows(photo, hog_detector, direct_detector, settings, direct_data,
+                               direct_channel_map=direct_channel_map)
     if windows is None:
         return None
     boxes, vectors, seeds, count_hog = windows

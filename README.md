@@ -914,6 +914,16 @@ The coarse and fine detectors use the same 2,196,168 labeled base windows across
 
 The larger bank grew from about 6,100 to 24,500 hard-negative windows per fold. It added 0.0568 refined top-1 mean IoU and 0.0304 best-of-top-five mean IoU over the matched-bank fine detector. The paired 95% user-bootstrap intervals were +0.0414 to +0.0724 and +0.0209 to +0.0401. The notebook's IoU reproduced all 6,000 saved box scores.
 
+#### Use the fine direct detector in the full combined pipeline
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_fine_combined
+```
+
+Keep the full-data combined reference's HOG detector, three refiners, foreground models, geometric vote, fusion rule, and 150-proposal budget. Reuse its sampled HOG training rows and their weights. Generate new direct rows with the fine, larger-bank detector from each person's held-out fold. Train new shared classifier and crop scores on those combined proposals. Preserve the same IoU bands and candidate sample weighting used by the full-data reference.
+
+Use the 62,996-photo fit to select the crop-score and foreground-score weights on the same 1,000 tuning photos. Apply the locked weights to the final models fitted on all 65,656 training photos, with the fine direct detector mining 3,072 eligible photos. Score the same 2,000 test photos. The command resumes from `artifacts/track_a_fine_combined/`. Use `--prepare-only` to cache the shared reranker's proposal features independently.
+
 ## Track B baseline
 
 ### 1. Prepare the data

@@ -21,6 +21,7 @@ from .compare_track_a_rerankers import mean_gain_interval
 from .compare_track_a_vote_fusion import fuse_candidate, paired_threshold, vote_scores
 from .refine_track_a_boxes import ious_for_boxes
 from .rerank_track_a_rectangles import load_predictions
+from .track_a_direct_rectangles import ChannelMap
 from .track_a_foreground_map import proposal_foreground
 from .track_a_full_combined_candidates import read_candidate_counts, training_batch
 from .train_track_a import image_path
@@ -43,7 +44,7 @@ def fit_scores(root, files, mined, folds, workers):
 
 
 def score_batch(photos, settings, colour, classifiers, vote_weight, fusion_setting,
-                detectors, refiners, fold_by_user, weights, _start, rows):
+                detectors, refiners, fold_by_user, weights, _start, rows, *, direct_channel_map=ChannelMap):
     ranker, scorer, foreground = classifiers
     scores = np.zeros((len(rows), len(weights)))
     best = np.zeros(len(rows))
@@ -58,7 +59,8 @@ def score_batch(photos, settings, colour, classifiers, vote_weight, fusion_setti
             hog, direct = detectors[fold]
             refiner = refiners[fold]
         with Image.open(image_path(photos, row)) as photo:
-            prepared = proposal_features(photo, hog, direct, settings, colour, refiner)
+            prepared = proposal_features(photo, hog, direct, settings, colour, refiner,
+                                         direct_channel_map=direct_channel_map)
             if prepared is None:
                 continue
             _, refined, raw, crops, vectors, seeds, hog_count = prepared
@@ -79,11 +81,11 @@ def score_batch(photos, settings, colour, classifiers, vote_weight, fusion_setti
     return {"scores": scores, "best": best, "boxes": boxes, "counts": counts}
 
 
-def write_results(root, saved, previous, files, training_metrics):
+def write_results(root, saved, previous, files, training_metrics, *, reference_field="foreground_iou"):
     identities = [(row["image_id"], row["user_id"]) for row in saved]
     if identities != [(row["image_id"], row["user_id"]) for row in previous]:
-        raise ValueError("The 2,000 test photo IDs differ from the foreground reference.")
-    reference = np.asarray([float(row["foreground_iou"]) for row in previous])
+        raise ValueError("The 2,000 test photo IDs differ from the reference pipeline.")
+    reference = np.asarray([float(row[reference_field]) for row in previous])
     combined = read_arrays(files, "scores")[:, 0]
     boxes = read_arrays(files, "boxes")[:, 0]
     counts = read_arrays(files, "counts")
