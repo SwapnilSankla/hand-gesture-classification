@@ -782,6 +782,15 @@ Keep both detectors, all three refiners, the geometric vote, and box fusion fixe
 
 Choose the crop-score weight on the same 1,000 tuning photos and compare against the HOG and fusion reference on the same 2,000 person-held-out test photos. The report records the count of proposals per source and guarantees a maximum of 150 per photo. Checkpoints and predictions are saved under `artifacts/track_a_combined_proposals/`.
 
+The combined reranker fit 1,014,840 candidates. Tuning selected a crop-score weight of 1.0 and reached 0.6353 mean IoU, up from 0.6237 for HOG and fusion. The best available refined candidate reached 0.8130 mean IoU on tuning. The maximum was 150 proposals per photo on both tuning and test.
+
+| Pipeline on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| HOG + box fusion | 0.6269 | 78.20% (1,564/2,000) | 42.20% (844/2,000) |
+| HOG + direct rectangles + shared reranker + box fusion | **0.6383** | **79.75% (1,595/2,000)** | **43.00% (860/2,000)** |
+
+The gain was +0.0114 mean IoU, with a paired 95% user-bootstrap interval of +0.0048 to +0.0180. At IoU ≥ 0.5 the combined model recovered 90 misses and lost 59 hits. Direct rectangles supplied 974 of the final 2,000 winning seeds. Using the annotations to choose the best available refined box would reach 0.8116 mean IoU. The notebook's IoU function reproduced both scored pipelines per photo.
+
 ## Track B baseline
 
 ### 1. Prepare the data
