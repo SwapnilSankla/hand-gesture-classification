@@ -885,6 +885,15 @@ The run reuses the original direct detector's complete window batches and the co
 
 The command resumes from `artifacts/track_a_full_combined/`. Use `--prepare-only` to checkpoint just the direct detector fits. After initialization, the independent foreground feature cache can be built with `--foreground-patches-only`.
 
+The final direct detector fit 2,295,988 windows. All 65,656 training photos contributed to the shared reranker's 1,871,533 training proposals. The foreground model extracted 4,273,150 usable patches from 62,481 photos. Tuning on the 1,000 fixed photos selected a crop weight of 4 and a foreground weight of 1, with mean IoU 0.6420. The final models used these locked weights and the same 150-proposal inference budget.
+
+| Method on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Combined pipeline with foreground vote | 0.6417 | **80.20%** (1,604/2,000) | 43.10% (862/2,000) |
+| Combined pipeline with full-data fits | **0.6432** | 79.25% (1,585/2,000) | **45.25%** (905/2,000) |
+
+The mean-IoU gain was +0.0015, with a paired 95% user-bootstrap interval of −0.0044 to +0.0076. The full-data fit had 19 fewer passes at IoU ≥ 0.5 and 43 more at IoU ≥ 0.75. Best available mean IoU across the full proposal pool was 0.8112. The notebook's IoU function reproduced both pipelines' per-photo scores.
+
 ## Track B baseline
 
 ### 1. Prepare the data
