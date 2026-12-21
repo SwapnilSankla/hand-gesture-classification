@@ -50,10 +50,10 @@ def refinement_paths(art):
     return first, second, third, (art / "track_a_edge_refinement", edge_root)
 
 
-def direct_shortlist(photo, detector, settings):
+def direct_shortlist(photo, detector, settings, *, channel_map=ChannelMap):
     if min(photo.size) < WINDOW_SIZE:
         return np.empty((0, 4)), np.empty(0)
-    boxes, margins = scan_rectangles(photo, ChannelMap(photo), detector)
+    boxes, margins = scan_rectangles(photo, channel_map(photo), detector)
     keep = ranked_nms(boxes, margins, settings["nms_iou"], settings["shortlist_limit"])
     return boxes[keep], margins[keep]
 

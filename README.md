@@ -894,6 +894,16 @@ The final direct detector fit 2,295,988 windows. All 65,656 training photos cont
 
 The mean-IoU gain was +0.0015, with a paired 95% user-bootstrap interval of −0.0044 to +0.0076. The full-data fit had 19 fewer passes at IoU ≥ 0.5 and 43 more at IoU ≥ 0.75. Best available mean IoU across the full proposal pool was 0.8112. The notebook's IoU function reproduced both pipelines' per-photo scores.
 
+#### Compare fine direct-detector channels and a larger hard-negative bank
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_fine_detector
+```
+
+Use the same 62,996-photo pool and person folds as the full-data tuning fits. Compare the saved 4×4 direct detector with an 8×8 version that divides gradient strength by its local 11-pixel mean plus a floor. The matched-bank arm keeps the 8-pixel scan, aspect ratios, original sampled windows, 200-tree booster, mining threshold, and 768 mining photos per fold. The second arm adds 2,304 distinct mining photos per fold using the same preliminary detector and reuses the first bank. That comparison changes only the hard-negative bank size.
+
+Apply the existing three refinement passes to the five best detector proposals and preserve their detector order. Measure the refined first pick and the best available refined box among those five on the same 1,000 tuning photos. This comparison uses no reranker, fusion, or test photos. Checkpoints and per-photo boxes are in `artifacts/track_a_fine_detector/`.
+
 ## Track B baseline
 
 ### 1. Prepare the data

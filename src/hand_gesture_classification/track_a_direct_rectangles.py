@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image
+from scipy.ndimage import uniform_filter
 
 from .compare_track_a_edge_refinement import truth_corners
 from .detection import PYRAMID_SCALE, STRIDE, WINDOW_SIZE
@@ -28,6 +29,10 @@ PRESCREEN_PER_TEMPLATE = 128
 class ChannelMap:
     """Integral maps for YCbCr, gradient magnitude, and six unsigned orientations."""
 
+    pool_grid = POOL_GRID
+    feature_width = DIRECT_WIDTH
+    gradient_normalization = None
+
     def __init__(self, photo):
         colour = photo.convert("YCbCr")
         colour.thumbnail((CHANNEL_RESOLUTION, CHANNEL_RESOLUTION), Image.Resampling.BILINEAR)
@@ -35,6 +40,8 @@ class ChannelMap:
         luminance = values[:, :, 0]
         dy, dx = np.gradient(luminance)
         magnitude = np.hypot(dx, dy)
+        if self.gradient_normalization is not None:
+            magnitude /= uniform_filter(magnitude, size=self.gradient_normalization) + 0.02
         bins = (np.arctan2(dy, dx) % np.pi) * (6 / np.pi)
         orientations = magnitude[..., None] * (bins.astype(np.intp)[..., None] == np.arange(6))
         channels = np.dstack((values, magnitude, orientations))
@@ -43,16 +50,26 @@ class ChannelMap:
 
     def features(self, boxes):
         edges = boxes[:, None, :2] + (boxes[:, None, 2:] - boxes[:, None, :2]) * np.linspace(
-            0, 1, POOL_GRID + 1,
+            0, 1, self.pool_grid + 1,
         )[None, :, None]
         x, y = np.moveaxis(np.rint(edges * self.size).astype(np.intp), -1, 0)
-        left, right = x[:, None, :-1], x[:, None, 1:]
-        top, bottom = y[:, :-1, None], y[:, 1:, None]
-        integral = self.integral
-        pooled = integral[bottom, right] - integral[top, right] - integral[bottom, left] + integral[top, left]
-        area = (right - left) * (bottom - top)
+        # Adjacent cells share corners. Gather each integral-grid position once.
+        grid = self.integral[y[:, :, None], x[:, None, :]]
+        pooled = grid[:, 1:, 1:].copy()
+        pooled -= grid[:, :-1, 1:]
+        pooled -= grid[:, 1:, :-1]
+        pooled += grid[:, :-1, :-1]
+        area = np.diff(y)[:, :, None] * np.diff(x)[:, None, :]
         np.divide(pooled, np.maximum(area, 1)[..., None], out=pooled)
-        return pooled.reshape(len(boxes), DIRECT_WIDTH)
+        return pooled.reshape(len(boxes), self.feature_width)
+
+
+class FineChannelMap(ChannelMap):
+    """Preserve finer spatial detail and normalize gradients by local strength."""
+
+    pool_grid = 8
+    feature_width = pool_grid**2 * CHANNELS
+    gradient_normalization = 11
 
 
 @dataclass(frozen=True)
@@ -153,35 +170,35 @@ def sampled_windows(size, truth, rng):
     return boxes, labels
 
 
-def detector_samples(photos, start, rows):
+def detector_samples(photos, start, rows, *, channel_map=ChannelMap):
     features, labels, owners = [], [], []
     for index, row in enumerate(rows, start=start):
         with Image.open(image_path(photos, row)) as photo:
             truth = truth_corners(np.asarray(row.box))
             boxes, target = sampled_windows(photo.size, truth, np.random.default_rng(SEED + index))
             if len(boxes):
-                features.append(ChannelMap(photo).features(boxes))
+                features.append(channel_map(photo).features(boxes))
                 labels.append(target)
                 owners.append(np.full(len(boxes), index, dtype=np.int32))
     return {
-        "features": np.concatenate(features) if features else np.empty((0, DIRECT_WIDTH), dtype=np.float32),
+        "features": np.concatenate(features) if features else np.empty((0, channel_map.feature_width), dtype=np.float32),
         "labels": np.concatenate(labels) if labels else np.empty(0, dtype=np.int8),
         "owners": np.concatenate(owners) if owners else np.empty(0, dtype=np.int32),
     }
 
 
-def mined_samples(photos, model_index, detector, _start, rows):
+def mined_samples(photos, model_index, detector, _start, rows, *, channel_map=ChannelMap):
     features = []
     for row in rows:
         with Image.open(image_path(photos, row)) as photo:
             truth = truth_corners(np.asarray(row.box))
-            channels = ChannelMap(photo)
+            channels = channel_map(photo)
             boxes, scores = scan_rectangles(photo, channels, detector)
             background = (ious_for_boxes(boxes, truth) <= 0.4) & (scores > 0)
             selected = ranked_nms(boxes[background], scores[background], 0.3, 8)
             if len(selected):
                 features.append(channels.features(boxes[background][selected]))
-    matrix = np.concatenate(features) if features else np.empty((0, DIRECT_WIDTH), dtype=np.float32)
+    matrix = np.concatenate(features) if features else np.empty((0, channel_map.feature_width), dtype=np.float32)
     return {
         "features": matrix, "labels": np.zeros(len(matrix), dtype=np.int8),
         "models": np.full(len(matrix), model_index, dtype=np.int8),
