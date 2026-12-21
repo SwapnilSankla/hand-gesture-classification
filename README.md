@@ -840,6 +840,15 @@ Use the first two existing refinement passes to generate training boxes from the
 
 Replay the original last pass and reranker to freeze the winning proposal, its fusion neighbors and their weights. Compare the original box with the new correction at strengths from zero to one. Select by winning-box mean IoU on the same 1,000 tuning photos and track the best available refined IoU across all proposals before fusion. Report both quantities on the same 2,000 test photos, along with the shares at IoU ≥ 0.5 and IoU ≥ 0.75. Checkpoints and paired predictions are in the combined run's `last_refiner/` directory.
 
+The replacement trained on 126,282 eligible proposals from 2,973 of the 3,000 photos. On tuning, strength zero retained the highest winning-box mean IoU, 0.6353, and the highest best-available mean IoU, 0.8130. A full replacement scored 0.6221 and 0.7974. The best moving setting used strength 0.25 and scored 0.6347 and 0.8114. The test comparison uses that moving setting as a diagnostic of the attempted correction.
+
+| Method on the same 2,000 test photos | Winning-box mean IoU | Best available mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: | ---: |
+| Existing last pass | **0.6383** | **0.8116** | **79.75%** (1,595/2,000) | **43.00%** (860/2,000) |
+| Refitted last pass at strength 0.25 | 0.6367 | 0.8092 | 79.65% (1,593/2,000) | 42.75% (855/2,000) |
+
+The winning-box change was −0.0015, with a paired 95% user-bootstrap interval of −0.0022 to −0.0009. Best available mean IoU fell by 0.0024. The notebook's IoU reproduced the winning-box scores per photo. Keep the existing last pass.
+
 ## Track B baseline
 
 ### 1. Prepare the data
