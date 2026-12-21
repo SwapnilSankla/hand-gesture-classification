@@ -961,6 +961,24 @@ The verifier fit 75,619 crops from 3,000 photos and 1,840 people. Tuning selecte
 
 The verifier gained +0.0107 mean IoU (95% user-bootstrap CI: +0.0058 to +0.0158), recovering 63 misses and losing 41 at IoU ≥ 0.5, and recovering 78 and losing 28 at IoU ≥ 0.75.
 
+#### Scale appearance verifier capacity (`n_estimators=400`, `max_depth=6`)
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_hand_appearance \
+  --n-estimators 400 --max-depth 6 --learning-rate 0.05 --subsample 0.8 \
+  --reuse-training-dir artifacts/track_a_hand_appearance \
+  --output-dir artifacts/track_a_hand_appearance_xgb400
+```
+
+Increasing the verifier's tree capacity and subsampling on the same 75,619 cached crops raised tuning mean IoU from 0.6534 to 0.6592 (at `w=4`) and test mean IoU to **0.6635**.
+
+| Full-data pipeline on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Fine combined + baseline verifier (`n=160, d=5`) | 0.6557 | 82.00% (1,640/2,000) | 47.10% (942/2,000) |
+| Fine combined + deeper verifier (`n=400, d=6`) | **0.6635** | **83.05% (1,661/2,000)** | **47.40% (948/2,000)** |
+
+The deeper verifier gained +0.0186 mean IoU over the fine combined baseline (95% user-bootstrap CI: +0.0127 to +0.0244), recovering 82 misses and losing 39 at IoU ≥ 0.5, and recovering 83 and losing 27 at IoU ≥ 0.75.
+
 ## Track B baseline
 
 ### 1. Prepare the data

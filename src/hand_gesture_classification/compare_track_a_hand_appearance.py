@@ -81,7 +81,7 @@ def training_batch(photos, settings, colour, detectors, refiners, folds, start, 
     }
 
 
-def fit_verifier(root, files, workers):
+def fit_verifier(root, files, workers, *, n_estimators=160, max_depth=5, learning_rate=0.075, subsample=1.0):
     path = root / "verifier.joblib"
     ious = read_arrays(files, "ious")
     if path.is_file():
@@ -90,9 +90,9 @@ def fit_verifier(root, files, workers):
     features = read_arrays(files, "features")
     weights = read_arrays(files, "weights")
     model = XGBRegressor(
-        objective="reg:squarederror", tree_method="hist", max_bin=64, max_depth=5,
-        n_estimators=160, learning_rate=0.075, colsample_bytree=0.45,
-        n_jobs=workers, random_state=SEED,
+        objective="reg:squarederror", tree_method="hist", max_bin=64, max_depth=max_depth,
+        n_estimators=n_estimators, learning_rate=learning_rate, subsample=subsample,
+        colsample_bytree=0.45, n_jobs=workers, random_state=SEED,
     )
     model.fit(features, ious, sample_weight=weights / weights.mean())
     save_model(path, model)
@@ -245,6 +245,8 @@ def run(args):
     ]
     manifest = root / "run.json"
     config = {"schema": 1, "training_photos": TRAIN_PHOTOS, "weights": list(WEIGHTS),
+              "n_estimators": args.n_estimators, "max_depth": args.max_depth,
+              "learning_rate": args.learning_rate, "subsample": args.subsample,
               "source_sha256": [digest(path) for path in sources]}
     if manifest.is_file() and json.loads(manifest.read_text()) != config:
         raise ValueError("The verifier checkpoints use different inputs.")
@@ -256,10 +258,20 @@ def run(args):
     fold_detectors = tuple(tuple(map(load_detector, pair)) for pair in detector_folds)
     fold_refiners = tuple((joblib.load(path), (load_edges(second[i]), load_edges(third[i])))
                           for i, path in enumerate(first))
-    train_files = feature_shards(root, "training", training, args.workers, partial(
-        training_batch, photos, settings, colour, fold_detectors, fold_refiners, folds,
-    ))
-    verifier, ious = fit_verifier(root, train_files, args.workers)
+    if args.reuse_training_dir is not None:
+        train_files = sorted((args.reuse_training_dir / "training").glob("*.npz"))
+        if not train_files:
+            raise ValueError(f"No training shards found in {args.reuse_training_dir / 'training'}")
+        print(f"Reusing {len(train_files)} training shards from {args.reuse_training_dir}.", flush=True)
+    else:
+        train_files = feature_shards(root, "training", training, args.workers, partial(
+            training_batch, photos, settings, colour, fold_detectors, fold_refiners, folds,
+        ))
+    verifier, ious = fit_verifier(
+        root, train_files, args.workers,
+        n_estimators=args.n_estimators, max_depth=args.max_depth,
+        learning_rate=args.learning_rate, subsample=args.subsample,
+    )
     training_metrics = {
         "training_photos": int(read_arrays(train_files, "photos").sum()),
         "training_users": len(users[0]), "training_crops": len(ious), "crop_features": FEATURES,
@@ -294,6 +306,11 @@ def main():
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--n-estimators", type=int, default=160)
+    parser.add_argument("--max-depth", type=int, default=5)
+    parser.add_argument("--learning-rate", type=float, default=0.075)
+    parser.add_argument("--subsample", type=float, default=1.0)
+    parser.add_argument("--reuse-training-dir", type=Path)
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
