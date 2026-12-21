@@ -999,6 +999,24 @@ Reusing the deeper verifier, including both `foreground` and `verifier` inside `
 
 Unified voting gained +0.0237 mean IoU over the fine combined baseline (95% user-bootstrap CI: +0.0181 to +0.0294), recovering 87 misses and losing 35 at IoU ≥ 0.5, and recovering 124 and losing 42 at IoU ≥ 0.75.
 
+#### Scale the appearance verifier to 10,000 photos (`n_estimators=600`, `max_depth=7`)
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_hand_appearance \
+  --train-photos 10000 --n-estimators 600 --max-depth 7 \
+  --learning-rate 0.05 --subsample 0.8 --unified-voting \
+  --output-dir artifacts/track_a_hand_appearance_10k
+```
+
+Scaling the appearance verifier from 3,000 photos (75,619 crops) to 10,000 photos (251,485 crops from 4,121 people) with 600 depth-7 trees raised tuning mean IoU from 0.6659 to **0.6847** (at `w=4`) and test mean IoU to **0.6826**.
+
+| Full-data pipeline on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Unified voting + 3k verifier (`n=400, d=6`) | 0.6686 | 83.50% (1,670/2,000) | 48.70% (974/2,000) |
+| Unified voting + 10k verifier (`n=600, d=7`) | **0.6826** | **85.35% (1,707/2,000)** | **51.40% (1,028/2,000)** |
+
+The 10k verifier gained +0.0377 mean IoU over the fine combined baseline (95% user-bootstrap CI: +0.0304 to +0.0448), recovering 129 misses and losing 40 at IoU ≥ 0.5, and recovering 179 and losing 43 at IoU ≥ 0.75. Deep picks (`rank > 20`) improved 72 photos and worsened 36.
+
 ## Track B baseline
 
 ### 1. Prepare the data

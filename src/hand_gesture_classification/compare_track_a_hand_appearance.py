@@ -225,7 +225,7 @@ def run(args):
     combined = art / "track_a_fine_combined"
     fine = art / "track_a_fine_detector"
     coarse = art / "track_a_full_combined"
-    training = Random(SEED).sample(clean, TRAIN_PHOTOS)
+    training = Random(SEED).sample(clean, args.train_photos)
     previous = load_predictions(combined / "predictions.csv")
     by_id = {row.image_id: row for row in test}
     test = [by_id[row["image_id"]] for row in previous]
@@ -261,7 +261,7 @@ def run(args):
         *(directory / f"{edge}.joblib" for directory in (*second, *third, *edges) for edge in EDGES),
     ]
     manifest = root / "run.json"
-    config = {"schema": 1, "training_photos": TRAIN_PHOTOS, "weights": list(WEIGHTS),
+    config = {"schema": 1, "training_photos": args.train_photos, "weights": list(WEIGHTS),
               "n_estimators": args.n_estimators, "max_depth": args.max_depth,
               "learning_rate": args.learning_rate, "subsample": args.subsample,
               "unified_voting": args.unified_voting,
@@ -336,6 +336,7 @@ def main():
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--train-photos", type=int, default=TRAIN_PHOTOS)
     parser.add_argument("--n-estimators", type=int, default=160)
     parser.add_argument("--max-depth", type=int, default=5)
     parser.add_argument("--learning-rate", type=float, default=0.075)
