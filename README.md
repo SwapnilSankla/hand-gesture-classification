@@ -810,6 +810,16 @@ The ranker trained on 1,014,840 candidates in 10,000 photo groups. On tuning, th
 
 The nonzero weight changed 48 final boxes. The mean-IoU change was +0.0004 with a paired 95% user-bootstrap interval of −0.0007 to +0.0015. The notebook's IoU reproduced both scores per photo. Keep the tuning-selected zero weight as the reference.
 
+#### Train a challenger with a local hand-colour boundary cue
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_combined_proposals --challenger
+```
+
+Keep the combined detector, 150-box budget, refiner, and fusion settings fixed. For each proposed winner, apply the existing fusion rule and train a regressor to predict its IoU gain over the geometric vote's fused winner. Build the training comparisons with fold-held-out detectors and refiners on 3,000 photos from people outside the combined reranker's training and tuning sets. Include every alternative and normalize its training weight by the number of alternatives on that photo.
+
+Compare a challenger using geometry and existing scores with the same challenger plus a colour cue. Estimate foreground chroma from the geometric winner's center and background chroma from its surrounding ring. Measure the estimated foreground likelihood in strips just inside and outside each alternative's four sides. Both regressors choose the minimum predicted gain needed to switch on the same 1,000 tuning photos, including an option to keep all original picks. On the same 2,000 test photos, compare all three IoU metrics and count how often choices from rank 21 or lower improve or worsen overlap. Feature caches and paired scores are in the combined run's `challenger/` directory.
+
 ## Track B baseline
 
 ### 1. Prepare the data

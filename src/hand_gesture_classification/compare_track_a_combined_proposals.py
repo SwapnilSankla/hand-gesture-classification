@@ -15,6 +15,7 @@ from scipy.stats import rankdata
 from threadpoolctl import threadpool_limits
 
 from .compare_track_a_boosted_rerank import load_detector
+from .compare_track_a_challenger import challenger_trial
 from .compare_track_a_context_detector_rerank import shortlist
 from .compare_track_a_detector_context import TRAIN_PHOTOS
 from .compare_track_a_direct_rectangles import direct_shortlist, rectangle_vectors, refined_crops, refinement_paths
@@ -103,6 +104,27 @@ def cached_direct(directory, start):
         return list(zip(np.split(shard["boxes"], splits), np.split(shard["margins"], splits), strict=True))
 
 
+def proposal_features(photo, hog_detector, direct_detector, settings, colour, refiner, direct_data=None):
+    limit = settings["shortlist_limit"]
+    budget = HOG_GROUP_SIZE * limit
+    direct, margins = direct_shortlist(photo, direct_detector, settings) if direct_data is None else direct_data
+    hog, hog_vectors = hog_proposals(photo, hog_detector, settings, budget - len(direct))
+    boxes = np.concatenate((hog, direct))
+    if len(boxes) > budget:
+        raise ValueError("Combined proposals exceeded the HOG refinement budget.")
+    if not len(boxes):
+        return None
+    direct_vectors = rectangle_vectors(photo, direct, margins) if len(direct) else hog_vectors[:0]
+    vectors = np.concatenate((hog_vectors, direct_vectors))
+    original, refined, appearances = refined_crops(photo, boxes, vectors, colour, refiner)
+    count_hog = len(hog)
+    raw = merged_features(original[:count_hog], original[count_hog:])
+    crops = merged_features(appearances[:count_hog], appearances[count_hog:])
+    seeds = vectors[:, -6].copy()
+    seeds[count_hog:] += limit
+    return boxes, refined, raw, crops, vectors, seeds, count_hog
+
+
 def score_batch(photos, detectors, settings, colour, refiners, classifier, scorer, vote_weight, fusion_setting,
                 weights, fold_by_user, direct_cache, start, rows, *, graded_ranker=None, fixed_blend=None):
     coverage = np.zeros((len(rows), 2))
@@ -112,8 +134,6 @@ def score_batch(photos, detectors, settings, colour, refiners, classifier, score
     counts = np.zeros((len(rows), 2), dtype=np.int16)
     fixed_top = np.zeros((len(rows), 4)) if graded_ranker is not None else None
     cached = None if direct_cache is None else cached_direct(direct_cache, start)
-    limit = settings["shortlist_limit"]
-    budget = HOG_GROUP_SIZE * limit
     for i, row in enumerate(rows):
         if cached is None:
             hog_detector, direct_detector = detectors
@@ -121,28 +141,20 @@ def score_batch(photos, detectors, settings, colour, refiners, classifier, score
         else:
             fold = fold_by_user[row.user_id]
             hog_detector = detectors[fold]
+            direct_detector = None
             refiner = refiners[fold]
         with Image.open(image_path(photos, row)) as photo:
-            direct, margins = direct_shortlist(photo, direct_detector, settings) if cached is None else cached[i]
-            hog, hog_vectors = hog_proposals(photo, hog_detector, settings, budget - len(direct))
-            count_hog = len(hog)
-            boxes = np.concatenate((hog, direct))
-            counts[i] = (count_hog, len(direct))
-            if len(boxes) > budget:
-                raise ValueError("Combined proposals exceeded the HOG refinement budget.")
-            if not len(boxes):
-                continue
-            direct_vectors = rectangle_vectors(photo, direct, margins) if len(direct) else hog_vectors[:0]
-            vectors = np.concatenate((hog_vectors, direct_vectors))
-            original, refined, appearances = refined_crops(photo, boxes, vectors, colour, refiner)
+            prepared = proposal_features(photo, hog_detector, direct_detector, settings, colour, refiner,
+                                         None if cached is None else cached[i])
+        if prepared is None:
+            continue
+        boxes, refined, raw, crops, vectors, seeds, count_hog = prepared
+        counts[i] = (count_hog, len(boxes) - count_hog)
         truth = truth_corners(np.asarray(row.box))
         refined_iou = ious_for_boxes(refined, truth)
         coverage[i] = (ious_for_boxes(boxes, truth).max(), refined_iou.max())
-        binary = classifier.predict_proba(merged_features(original[:count_hog], original[count_hog:]))[:, 1]
-        crops = merged_features(appearances[:count_hog], appearances[count_hog:])
+        binary = classifier.predict_proba(raw)[:, 1]
         context = np.clip(scorer.predict(crops), 0, 1)
-        seeds = vectors[:, -6].copy()
-        seeds[count_hog:] += limit
         candidates = np.column_stack((refined, vectors[:, -8], seeds, binary, context))
         if graded_ranker is None:
             rankings = (vote_scores(candidates, weight, vote_weight) for weight in weights)
@@ -261,6 +273,25 @@ def run(args):
 
     photos = args.data_dir / "photos/train"
     fold_refiners = tuple((joblib.load(path), (load_edges(second[i]), load_edges(third[i]))) for i, path in enumerate(first))
+    if args.challenger:
+        saved = saved_test_rows(test, full / "predictions.csv")
+        by_id = {row.image_id: row for row in test}
+        rows = [by_id[row["image_id"]] for row in saved]
+        train, _ = split_by_person(list(read_annotations(args.data_dir / "train.csv")), test_size=0.2, seed=SEED)
+        excluded = {row.user_id for row in (*training, *tuning)}
+        eligible = [row for row in train if row.user_id not in excluded]
+        challenger_train = Random(SEED + 1).sample(eligible, min(args.challenger_training_photos, len(eligible)))
+        direct_models = [direct / f"detector_{index}.ubj" for index in range(1, 4)]
+        fold_detectors = tuple((load_detector(left), load_detector(right))
+                               for left, right in zip(hog_models[1:], direct_models, strict=True))
+        final_detectors = load_detector(hog_models[0]), load_detector(direct_final)
+        final_refiner = model["refiners"], tuple(load_edges(path) for path in final_edges)
+        challenger_trial(
+            root, challenger_train, tuning, rows, saved, fold_by_user, direct / "coverage", args.workers,
+            proposal_features, cached_direct, photos, settings, colour, ranker, scorer, vote_weight, fusion_setting,
+            fold_detectors, fold_refiners, final_detectors, final_refiner, direct_models,
+        )
+        return
     if args.graded_ranker:
         saved = saved_test_rows(test, full / "predictions.csv")
         by_id = {row.image_id: row for row in test}
@@ -315,14 +346,19 @@ def main():
     parser.add_argument("--artifacts", type=Path, default=Path("artifacts"))
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--workers", type=int, default=6)
-    parser.add_argument("--graded-ranker", action="store_true", help="Compare a photo-grouped graded ranker with the completed combined model.")
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--graded-ranker", action="store_true", help="Compare a photo-grouped graded ranker with the completed combined model.")
+    comparison.add_argument("--challenger", action="store_true", help="Compare a learned switch with the completed combined model.")
+    parser.add_argument("--challenger-training-photos", type=int, default=3000)
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
     if args.output_dir is None:
         args.output_dir = args.artifacts / "track_a_combined_proposals"
-    if args.graded_ranker and not (args.output_dir / "metrics.json").is_file():
-        parser.error("Complete the combined proposal run before comparing a graded ranker.")
+    if (args.graded_ranker or args.challenger) and not (args.output_dir / "metrics.json").is_file():
+        parser.error("Complete the combined proposal run before comparing a new ranking rule.")
+    if args.challenger_training_photos < 1:
+        parser.error("--challenger-training-photos must be positive")
     args.output_dir.mkdir(exist_ok=True)
     with (args.output_dir / "run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
