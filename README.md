@@ -933,6 +933,18 @@ All 65,656 photos contributed to the 1,885,145 shared-reranker training proposal
 
 The fine combined pipeline gained 0.0018 mean IoU, with a paired 95% user-bootstrap interval of −0.0038 to +0.0072. At IoU ≥ 0.5 it recovered 78 misses and lost 45 hits, a net gain of 33. At IoU ≥ 0.75 it recovered 98 and lost 111. Best available mean IoU was 0.8114, compared with 0.8112 for the reference. The notebook's IoU reproduced both pipelines' per-photo scores, and both respected the 150-proposal budget.
 
+#### Verify Track A crops with Track B features
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_hand_appearance
+```
+
+Reuse the fine combined pipeline's detectors, 150-box budget, three refiners, foreground scores, geometric vote, and fusion settings. Sample 3,000 photos from training people outside tuning and test. Generate candidates with each training person's fold-held-out detectors and refiners. Within each detector source and refined IoU band, take up to two high-ranked boxes and two randomly sampled deeper boxes. This includes well-aligned crops, partial hands, and high-scoring background.
+
+Train an XGBoost regressor to predict candidate IoU from Track B's 28 × 28 grayscale pixels and 64 × 64 HOG with an 8 × 8 cell grid. Each contributing photo gets equal total training weight. Add the predicted IoU to the existing selector's score with a weight chosen by fused-box mean IoU on the same 1,000 tuning photos. Record the best refined-box IoU in the baseline top 5, 20, 50, and up to 150 candidates before fusion. If zero weight wins tuning, test the strongest nonzero setting as a diagnostic and retain zero as the tuning choice.
+
+The runner checks the original selections, candidate counts, and best available IoUs on both evaluation sets. It writes the verifier, tuning coverage, paired test box coordinates, and test metrics in `artifacts/track_a_hand_appearance/`.
+
 ## Track B baseline
 
 ### 1. Prepare the data
