@@ -924,6 +924,15 @@ Keep the full-data combined reference's HOG detector, three refiners, foreground
 
 Use the 62,996-photo fit to select the crop-score and foreground-score weights on the same 1,000 tuning photos. Apply the locked weights to the final models fitted on all 65,656 training photos, with the fine direct detector mining 3,072 eligible photos. Score the same 2,000 test photos. The command resumes from `artifacts/track_a_fine_combined/`. Use `--prepare-only` to cache the shared reranker's proposal features independently.
 
+All 65,656 photos contributed to the 1,885,145 shared-reranker training proposals. The fine detector fit 2,314,429 windows, and tuning selected a crop-score weight of 2 and foreground weight of 0.5. Winning-box mean IoU on tuning rose from 0.6420 to 0.6475. Best available refined mean IoU was essentially flat at 0.8108 for the previous combined pipeline and 0.8107 for the fine detector variant.
+
+| Full-data pipeline on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Previous combined pipeline | 0.6432 | 79.25% (1,585/2,000) | **45.25%** (905/2,000) |
+| Fine direct detector + refitted shared reranker | **0.6449** | **80.90%** (1,618/2,000) | 44.60% (892/2,000) |
+
+The fine combined pipeline gained 0.0018 mean IoU, with a paired 95% user-bootstrap interval of −0.0038 to +0.0072. At IoU ≥ 0.5 it recovered 78 misses and lost 45 hits, a net gain of 33. At IoU ≥ 0.75 it recovered 98 and lost 111. Best available mean IoU was 0.8114, compared with 0.8112 for the reference. The notebook's IoU reproduced both pipelines' per-photo scores, and both respected the 150-proposal budget.
+
 ## Track B baseline
 
 ### 1. Prepare the data
