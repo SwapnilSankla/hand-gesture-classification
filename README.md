@@ -849,6 +849,16 @@ The replacement trained on 126,282 eligible proposals from 2,973 of the 3,000 ph
 
 The winning-box change was −0.0015, with a paired 95% user-bootstrap interval of −0.0022 to −0.0009. Best available mean IoU fell by 0.0024. The notebook's IoU reproduced the winning-box scores per photo. Keep the existing last pass.
 
+#### Add a learned hand-foreground vote
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_combined_proposals --foreground-map
+```
+
+Train a patch classifier on up to 3,000 photos from people outside the combined reranker's training set and both evaluation sets. The annotations supply weak labels: the center of a hand box provides foreground samples whose chroma fits the center better than the surrounding ring. Regions outside a padded box provide background examples, including chroma-matched hard negatives. The classifier uses local YCbCr means, luminance variation, and pooled gradients at four scales. It predicts across the photo before any box is chosen.
+
+Give existing refined proposals an extra vote based on foreground density inside versus just outside the box and on overlap with the foreground map. Keep the detector, candidate budget, refinement passes, existing vote, and fusion settings fixed. On the same 1,000 tuning photos, compare the best available IoU in the top five and top 20. For settings that improve either shortlist's best available mean IoU, choose the weight with the highest final winning-box mean IoU on tuning. Evaluate the same 2,000 test photos only if a weight clears that shortlist check. Checkpoints and results are under the combined run's `foreground_map/` directory.
+
 ## Track B baseline
 
 ### 1. Prepare the data

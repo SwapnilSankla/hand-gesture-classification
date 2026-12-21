@@ -21,6 +21,7 @@ from .compare_track_a_detector_context import TRAIN_PHOTOS
 from .compare_track_a_direct_rectangles import direct_shortlist, rectangle_vectors, refined_crops, refinement_paths
 from .compare_track_a_edge_refinement import EDGES, digest, truth_corners
 from .compare_track_a_final_crop_blend import WEIGHTS, load_edges
+from .compare_track_a_foreground import foreground_trial
 from .compare_track_a_graded_ranker import graded_trial
 from .compare_track_a_last_refiner import last_refiner_trial
 from .compare_track_a_refined_crops import fit_scorer, read_arrays
@@ -281,6 +282,19 @@ def run(args):
 
     photos = args.data_dir / "photos/train"
     fold_refiners = tuple((joblib.load(path), (load_edges(second[i]), load_edges(third[i]))) for i, path in enumerate(first))
+    if args.foreground_map:
+        train, _ = split_by_person(list(read_annotations(args.data_dir / "train.csv")), test_size=0.2, seed=SEED)
+        excluded = {row.user_id for row in (*training, *tuning)}
+        eligible = [row for row in train if row.user_id not in excluded]
+        foreground_training = Random(SEED + 1).sample(eligible, min(args.foreground_training_photos, len(eligible)))
+        foreground_trial(
+            root, foreground_training, tuning, test, full / "predictions.csv", fold_by_user, direct / "coverage", args.workers,
+            proposal_features, cached_direct, photos, settings, colour, ranker, scorer, vote_weight, fusion_setting,
+            tuple(map(load_detector, hog_models[1:])), fold_refiners,
+            (load_detector(hog_models[0]), load_detector(direct_final)),
+            (model["refiners"], tuple(load_edges(path) for path in final_edges)),
+        )
+        return
     if args.challenger or args.last_refiner:
         saved = saved_test_rows(test, full / "predictions.csv")
         by_id = {row.image_id: row for row in test}
@@ -366,19 +380,23 @@ def main():
     comparison.add_argument("--graded-ranker", action="store_true", help="Compare a photo-grouped graded ranker with the completed combined model.")
     comparison.add_argument("--challenger", action="store_true", help="Compare a learned switch with the completed combined model.")
     comparison.add_argument("--last-refiner", action="store_true", help="Refit the last box correction and keep combined winners fixed.")
+    comparison.add_argument("--foreground-map", action="store_true", help="Tune a learned foreground vote without changing the proposal pool.")
     parser.add_argument("--challenger-training-photos", type=int, default=3000)
     parser.add_argument("--refiner-training-photos", type=int, default=3000)
+    parser.add_argument("--foreground-training-photos", type=int, default=3000)
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
     if args.output_dir is None:
         args.output_dir = args.artifacts / "track_a_combined_proposals"
-    if (args.graded_ranker or args.challenger or args.last_refiner) and not (args.output_dir / "metrics.json").is_file():
+    if (args.graded_ranker or args.challenger or args.last_refiner or args.foreground_map) and not (args.output_dir / "metrics.json").is_file():
         parser.error("Complete the combined proposal run before comparing a new ranking rule.")
     if args.challenger_training_photos < 1:
         parser.error("--challenger-training-photos must be positive")
     if args.refiner_training_photos < 1:
         parser.error("--refiner-training-photos must be positive")
+    if args.foreground_training_photos < 1:
+        parser.error("--foreground-training-photos must be positive")
     args.output_dir.mkdir(exist_ok=True)
     with (args.output_dir / "run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
