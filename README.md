@@ -1036,6 +1036,21 @@ Increasing tree capacity on the same 251,485 cached crops raised tuning mean IoU
 
 The deeper 10k verifier gained +0.0468 mean IoU over the fine combined baseline (95% user-bootstrap CI: +0.0394 to +0.0544), recovering 139 misses and losing 35 at IoU ≥ 0.5, and recovering 191 and losing 34 at IoU ≥ 0.75. Deep picks (`rank > 20`) improved 78 photos and worsened 23.
 
+#### Train a 24-feature meta-ranker over all candidate signals
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_meta_ranker
+```
+
+Train an `XGBRegressor` meta-ranker on 441,370 candidates from 3,000 leakage-free photos (disjoint from the 10,000 verifier photos, tuning, and test), combining the classifier, final-crop, foreground, 10k appearance verifier, detector margin, detector source, box geometry, cluster neighbor support, and within-photo z-scores. Tuning selected a meta-score blend weight of 4.0, raising tuning mean IoU from 0.6891 to **0.6919** and test mean IoU to **0.6953**.
+
+| Full-data pipeline on the same 2,000 test photos | Mean IoU | Share at IoU ≥ 0.5 | Share at IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Unified voting + 10k verifier (`n=1200, d=8`) | 0.6917 | 86.10% (1,722/2,000) | 52.45% (1,049/2,000) |
+| Meta-ranker over all signals (`w=4`) | **0.6953** | **86.60% (1,732/2,000)** | **52.60% (1,052/2,000)** |
+
+The meta-ranker gained +0.0035 mean IoU over the 10k verifier (95% user-bootstrap CI: +0.0008 to +0.0063), recovering 29 misses and losing 19 at IoU ≥ 0.5.
+
 ## Track B baseline
 
 ### 1. Prepare the data
