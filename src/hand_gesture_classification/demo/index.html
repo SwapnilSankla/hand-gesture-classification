@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gesture Lab</title>
+  <link rel="stylesheet" href="/demo.css">
+  <script src="/demo.js" defer></script>
+</head>
+<body>
+  <main class="lab">
+    <header class="header">
+      <h1>Gesture Lab</h1>
+      <span class="local"><i></i> Local CPU</span>
+    </header>
+    <div class="layout">
+      <section class="panel input" aria-labelledby="input-title">
+        <div class="panel-heading"><h2 id="input-title">Input</h2><span id="source">Ready</span></div>
+        <div class="viewport">
+          <div id="empty">
+            <p>Show one hand to the camera</p>
+            <p>or upload an image to classify a gesture.</p>
+          </div>
+          <canvas id="preview" hidden aria-label="Analyzed frame with hand bounding box"></canvas>
+          <video id="video" autoplay muted playsinline hidden></video>
+        </div>
+        <div class="controls">
+          <button type="button" id="camera">Start camera</button>
+          <label class="upload" for="file">Upload image</label>
+          <input id="file" type="file" accept="image/jpeg,image/png,image/webp">
+        </div>
+        <p id="status" role="status">Frames are processed on this computer.</p>
+      </section>
+      <section class="panel results" aria-labelledby="result-title">
+        <div class="panel-heading"><h2 id="result-title">Prediction</h2></div>
+        <div class="gesture">
+          <p>Best gesture match</p>
+          <output id="gesture" aria-live="off">—</output>
+        </div>
+        <dl class="metrics">
+          <div><dt>Hand detection</dt><dd id="detection">—</dd></div>
+          <div><dt>Gesture classification</dt><dd id="classification">—</dd></div>
+          <div><dt>Total inference</dt><dd id="total">—</dd></div>
+        </dl>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

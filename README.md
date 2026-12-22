@@ -1,5 +1,33 @@
 This is the code repository for building an end to end pipeline of detecting the hand in the given image and then classifying the hand position into a gesture.
 
+## Gesture Lab
+
+From the repository root with the saved experiment checkpoints under `artifacts/`, run:
+
+```sh
+uv sync --locked
+uv run --locked python -m hand_gesture_classification.live_demo
+```
+
+Open [Gesture Lab](http://127.0.0.1:8000), then use **Start camera** or **Upload image**. The app processes one frame at a time and draws the hand box on the frame used for the displayed prediction. It shows separate timings for detection and classification. Frames stay on the local machine. Use `--port` to change the port or `--artifacts` to point to another copy of the saved checkpoints.
+
+The recognition path uses the Experiment 9 detector and its fourth refinement pass, crops the resulting hand box, and runs the final Track B pixels + HOG RBF SVM. The models expect one visible hand and have no calibrated rejection threshold for empty frames. On five held-out photos, CPU inference took 844–1,037 ms per photo. The camera mode updates as each prediction finishes.
+
+### Paired pipeline evaluation
+
+```sh
+uv run --locked python -m hand_gesture_classification.evaluate_pipeline
+```
+
+The evaluation uses the same 2,000 held-out photos as Experiment 9 and its saved detected boxes. Both arms run the same Track B classifier and differ only in crop coordinates.
+
+| Input to Track B | Gesture accuracy | Macro-F1 |
+| --- | ---: | ---: |
+| Annotated hand crop | 96.20% | 0.9613 |
+| Track A detected hand crop | 76.95% | 0.7685 |
+
+Track B reached 92.78% accuracy on the 1,191 photos with detected-box IoU ≥ 0.75. The aggregate results and accuracy by IoU band are saved to `artifacts/gesture_pipeline/metrics.json`.
+
 ## Track A baseline
 
 Extract the course's Track A data as shown in the Track B instructions below. Run the following from the repository root.
