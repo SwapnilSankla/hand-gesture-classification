@@ -1194,6 +1194,15 @@ Reuse the person-held-out winners from Experiment 10's cross-fitted fourth-pass 
 
 Keep the original candidate picks and fusion. Tune the fraction of the predicted correction to apply on the same 1,000 photos, including zero. Compare the locked setting on the same 2,000 photos against the submitted fourth-pass model. The runner records the strongest nonzero setting as a diagnostic if tuning selects zero. Outputs are in `artifacts/track_a_fifth_pass/`.
 
+The regressors fit 2,804 qualifying cross-fitted winners. Tuning selected a correction strength of 0.75, improving mean IoU from 0.7193 to 0.7387.
+
+| Same 2,000 Track A test photos | Mean IoU | IoU ≥ 0.50 | IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Fourth-pass winner | 0.7210 | 88.90% (1,778/2,000) | 59.55% (1,191/2,000) |
+| Winner with fifth-pass edge profiles | **0.7429** | **89.80% (1,796/2,000)** | **65.70% (1,314/2,000)** |
+
+The mean IoU gain was +0.0219, with a paired 95% bootstrap interval by user of +0.0199 to +0.0238. At IoU ≥ 0.75, 162 photos crossed the threshold and 39 dropped below it. The notebook's IoU function reproduced both sets of scores.
+
 ## Track B baseline
 
 ### 1. Prepare the data
