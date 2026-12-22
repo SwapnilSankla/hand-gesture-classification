@@ -1213,6 +1213,21 @@ Replay the fixed detector and fusion. Apply the fourth and fifth passes to candi
 
 If the top 20 provide at least 0.01 mean IoU of headroom, train on the same 3,000 person-held-out photos with both refiners cross-fitted by person. Predict each alternative's final IoU gain over the current winner using edge profiles, correction offsets, and ranking signals. Give every photo equal training weight. Tune the minimum predicted gain for switching, including disabled switches. If tuning selects disabled, score the best enabled setting as a diagnostic. Outputs are in `artifacts/track_a_fifth_pass_rerank/`.
 
+| Same 1,000 Track A tuning photos | Best mean IoU | IoU ≥ 0.50 | IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Current fifth-pass pick | 0.7387 | 88.80% | 65.30% |
+| Best of the top 5 with hindsight | 0.7835 | 91.90% | 73.80% |
+| Best of the top 20 with hindsight | 0.8310 | 96.30% | 81.90% |
+
+The scorer fit 57,000 alternatives from 3,000 photos and 2,677 people. Tuning selected disabled switches at 0.738744 mean IoU. The best enabled setting switched whenever it predicted a positive gain and reached 0.738708. It changed 590 picks, improving 286 and worsening 271, with 33 ties.
+
+| Same 2,000 Track A test photos | Mean IoU | IoU ≥ 0.50 | IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Current fifth-pass pick | **0.7429** | **89.80% (1,796/2,000)** | **65.70% (1,314/2,000)** |
+| Allow switches for predicted positive gain (diagnostic) | 0.7417 | 89.30% (1,786/2,000) | 65.65% (1,313/2,000) |
+
+The diagnostic switched 1,191 picks, including 420 from ranks 6–20. Its mean IoU change was −0.0012, with a paired 95% bootstrap interval by user of −0.0038 to +0.0015. Running the notebook's IoU function on both sets of saved predictions reproduced the scores for all 2,000 photos. Keep the existing fifth-pass picker.
+
 ## Track B baseline
 
 ### 1. Prepare the data
