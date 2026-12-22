@@ -1473,3 +1473,11 @@ If the nested fold comparison improves accuracy, fit the final specialist on the
 | Spacing model with specialist | 94.18% | 0.9419 | 99 | 40 |
 
 Two inner splits selected zero. The remaining fold selected a score gap of 1.10 and changed 17 predictions, ending with eight fewer correct. The pooled inner splits selected zero, so the experiment ended at the fold comparison. The spacing model's full test reference is 97.25% accuracy on annotated crops and 79.10% on detected crops.
+
+### Preserve where finger-edge spacing occurs
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_b_finger_features --spatial-spacing
+```
+
+The current spacing model pools each opposite-edge signal across the width of one of four vertical regions. The new arm keeps those features and adds 432 values for the left, center, and right of each region. A pair of edges contributes to the region containing its midpoint. Keep the same 10,000 photos, person-grouped folds, detector crops, per-photo weights, and RBF SVM settings. Outputs are in `artifacts/track_b_spatial_spacing/`.

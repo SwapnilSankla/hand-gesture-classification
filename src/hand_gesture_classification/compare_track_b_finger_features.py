@@ -24,25 +24,29 @@ from .train_track_a_full import SEED, save_json
 
 
 ARMS = ("pixels_hog64", "pixels_hog64_spacing", "pixels_hog96")
+SPATIAL_ARMS = ("pixels_hog64_spacing", "pixels_hog64_spatial_spacing")
 CONFUSIONS = (("one", "two_up"), ("peace", "two_up"))
 
 
-def representations(crop):
+def representations(crop, *, spatial=False):
     gray64 = grayscale_crop(crop, size=64)
     pixels = grayscale_pixels(gray64.resize((28, 28), Image.Resampling.BILINEAR))
     original = np.concatenate((pixels, hog_features(gray64, cell_size=8)))
+    spacing = np.concatenate((original, finger_spacing(gray64)))
+    if spatial:
+        return spacing, np.concatenate((spacing, finger_spacing(gray64, columns=3)))
     gray96 = ImageOps.pad(crop, (96, 96), Image.Resampling.BILINEAR, color=0).convert("L")
-    return original, np.concatenate((original, finger_spacing(gray64))), np.concatenate((
+    return original, spacing, np.concatenate((
         pixels, hog_features(gray96, cell_size=8),
     ))
 
 
-def photo_features(photos, row, boxes):
-    annotated = representations(load_hand_crop(image_path(photos, row), row))
+def photo_features(photos, row, boxes, spatial):
+    annotated = representations(load_hand_crop(image_path(photos, row), row), spatial=spatial)
     extra = []
     if len(boxes):
         with Image.open(image_path(photos, row)) as photo:
-            extra = [representations(crop_hand(photo, box)) for box in boxes]
+            extra = [representations(crop_hand(photo, box), spatial=spatial) for box in boxes]
     return annotated, extra
 
 
@@ -79,10 +83,14 @@ def main():
     parser.add_argument("--artifacts", type=Path, default=Path("artifacts"))
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--workers", type=int, default=3)
+    parser.add_argument("--spatial-spacing", action="store_true",
+                        help="Compare the current spacing features with additional position-specific spacing.")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
-    root = args.output_dir or args.artifacts / "track_b_finger_features"
+    arms = SPATIAL_ARMS if args.spatial_spacing else ARMS
+    default_output = "track_b_spatial_spacing" if args.spatial_spacing else "track_b_finger_features"
+    root = args.output_dir or args.artifacts / default_output
     root.mkdir(parents=True, exist_ok=True)
     sample, folds = comparison_sample(args.data_dir / "train.csv", SEED)
     # The detector crop helper verifies source identities and IoUs. Supply the
@@ -104,10 +112,10 @@ def main():
     print(f"Preparing {len(sample):,} annotated crops and {len(owners):,} detector crops.", flush=True)
     with parallel_config(backend="loky", inner_max_num_threads=1):
         features = Parallel(n_jobs=args.workers)(
-            delayed(photo_features)(photos, row, candidates)
+            delayed(photo_features)(photos, row, candidates, args.spatial_spacing)
             for row, candidates in zip(sample, input_rows, strict=True)
         )
-        for arm, label in enumerate(ARMS):
+        for arm, label in enumerate(arms):
             x = np.stack([original[arm] for original, _ in features])
             extra = np.stack([crop[arm] for _, crops in features for crop in crops])
             for fit, score in folds:
@@ -130,10 +138,10 @@ def main():
     temporary = root / "predictions.csv.tmp"
     with temporary.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
-        writer.writerow(("image_id", "user_id", "fold", "truth", *ARMS))
+        writer.writerow(("image_id", "user_id", "fold", "truth", *arms))
         writer.writerows(
             (row.image_id, row.user_id, fold, row.sign, *guesses)
-            for row, fold, *guesses in zip(sample, folds_by_row, *(predictions[arm] for arm in ARMS), strict=True)
+            for row, fold, *guesses in zip(sample, folds_by_row, *(predictions[arm] for arm in arms), strict=True)
         )
     temporary.replace(root / "predictions.csv")
     save_json(root / "metrics.json", {"training_sample_photos": len(sample), "extra_crops": len(owners), "results": output})

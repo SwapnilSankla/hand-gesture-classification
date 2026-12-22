@@ -49,13 +49,13 @@ def pixel_hog64_features(
     return np.concatenate((grayscale_pixels(grayscale_28), hog_features(grayscale_64, cell_size=8)))
 
 
-def finger_spacing(gray):
-    """Summarize opposite edges across multiple finger widths and tilts."""
+def finger_spacing(gray, *, columns=1):
+    """Summarize opposite edges across finger widths, tilts, and crop regions."""
     gray = np.asarray(gray, dtype=np.float32) / 255
     dy, dx = np.gradient(gray)
     values = []
     # Parallel finger sides have opposite gradient signs. Evaluate across the
-    # sides at several inclinations, then summarize by vertical hand region.
+    # sides at several inclinations and assign each pair by its midpoint.
     for slope in (-0.5, 0.0, 0.5):
         edge = (dx + slope * dy) / np.sqrt(1 + slope**2)
         for width in (2, 4, 6, 8, 12, 16):
@@ -64,10 +64,15 @@ def finger_spacing(gray):
             right = edge[8 + shift:56 + shift, width:]
             opposite = np.sqrt(np.maximum(-left * right, 0))
             strength = (np.abs(left) + np.abs(right)) / 2
+            edges = np.linspace(0, gray.shape[1], columns + 1)
+            cuts = np.ceil(edges - width / 2).astype(int).clip(0, left.shape[1])
             for segment in np.array_split(np.arange(len(left)), 4):
                 rows = slice(segment[0], segment[-1] + 1)
-                values.append(opposite[rows].sum() / max(strength[rows].sum(), 1e-6))
-                values.append(opposite[rows].mean())
+                for start, end in zip(cuts[:-1], cuts[1:], strict=True):
+                    region = rows, slice(start, end)
+                    matches = opposite[region]
+                    values.append(matches.sum() / max(strength[region].sum(), 1e-6))
+                    values.append(matches.mean())
     return np.asarray(values, dtype=np.float32)
 
 
