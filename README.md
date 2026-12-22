@@ -1488,3 +1488,11 @@ The current spacing model pools each opposite-edge signal across the width of on
 | Current features plus position-specific spacing | **94.69%** | **0.9470** | **82** | **35** |
 
 The augmented representation improved all three folds and correctly classified 43 more crops. The paired accuracy gain was +0.43 percentage points, with a 95% bootstrap interval by user of +0.18 to +0.67 points. The baseline reproduced the previous finger-spacing prediction for every photo.
+
+### Full-data evaluation of position-specific spacing
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_b_detector_crops --spatial-spacing
+```
+
+Refit the mixed-crop SVM on the same 65,656 annotated crops and 3,651 person-held-out detector crops, with the 432 position-specific features appended to the original spacing representation. Keep crop weights, `C=4`, and `gamma="scale"`. The comparison verifies the identities and metrics of the spacing model's saved predictions, then scores the new classifier on the same 16,844 annotated and 2,000 detected test crops. Outputs are under `artifacts/track_b_detector_crops_spatial_spacing/`.

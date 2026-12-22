@@ -204,12 +204,20 @@ def run(args):
     if {row.user_id for row in train} & {row.user_id for row in test}:
         raise ValueError("Track B training and test users overlap.")
     detector_train, source_files, selected = detector_training_rows(args, train)
-    mixed_root = art / "track_b_detector_crops"
+    paired_reference = None
+    feature_name = None
+    if args.spatial_spacing:
+        paired_reference = art / "track_b_detector_crops_spacing"
+        feature_name = "pixels_hog64_spatial_spacing"
+        extract, width = partial(pixel_hog64_spacing_features, spatial=True), FEATURE_COUNT + 144 + 432
+    elif args.finger_spacing:
+        paired_reference = art / "track_b_detector_crops"
+        feature_name = "pixels_hog64_spacing"
+        extract, width = pixel_hog64_spacing_features, FEATURE_COUNT + 144
+    else:
+        extract, width = pixel_hog64_features, FEATURE_COUNT
     reference_path = art / TRACK_B_MODEL
     reference_metrics = json.loads(reference_path.with_name("metrics.json").read_text())
-    extract, width = (pixel_hog64_spacing_features, FEATURE_COUNT + 144) if args.finger_spacing else (
-        pixel_hog64_features, FEATURE_COUNT,
-    )
     if (len(train), len(test)) != (reference_metrics["train_photos_used"], reference_metrics["local_test_photos"]):
         raise ValueError("The original Track B split differs from the current data.")
     test_path = art / "track_a_fourth_pass/predictions.csv"
@@ -224,10 +232,11 @@ def run(args):
     manifest = root / "run.json"
     config = {"schema": 1, "minimum_training_iou": MIN_IOU, "maximum_duplicate_iou": MAX_DUPLICATE_IOU,
               "source_sha256": [digest(path) for path in (annotations, reference_path, test_path, *source_files)]}
-    if args.finger_spacing:
-        sources = (mixed_root / "model.joblib", mixed_root / "metrics.json",
-                   mixed_root / "detected_test_predictions.csv", mixed_root / "annotated_test_predictions.csv")
-        config |= {"features": "pixels_hog64_spacing", "mixed_reference_sha256": [digest(path) for path in sources]}
+    if paired_reference is not None:
+        sources = [paired_reference / name for name in (
+            "model.joblib", "metrics.json", "detected_test_predictions.csv", "annotated_test_predictions.csv",
+        )]
+        config |= {"features": feature_name, "mixed_reference_sha256": [digest(path) for path in sources]}
     if manifest.is_file() and json.loads(manifest.read_text()) != config:
         raise ValueError("Existing checkpoints use different inputs.")
     save_json(manifest, config)
@@ -237,18 +246,18 @@ def run(args):
     detected = feature_shards(root, "detected_train", detector_train, args.workers,
                               partial(detected_training_batch, photos, selected, extract, width))
     mixed, fit_metrics = fit(root, train, annotated, detected)
-    reference = joblib.load(mixed_root / "model.joblib" if args.finger_spacing else reference_path, mmap_mode="r")
+    reference = joblib.load(paired_reference / "model.joblib" if paired_reference is not None else reference_path, mmap_mode="r")
     models = reference, mixed
 
     test_crops = feature_shards(root, "detected_test", detected_test, args.workers,
                                 partial(detected_test_batch, photos, boxes, extract, width))
     detected_report = compare(
         root, "detected_test", detected_test, test_crops, models, args.workers, detected=True,
-        reference_scores=mixed_root / "detected_test_predictions.csv" if args.finger_spacing else None,
+        reference_scores=paired_reference / "detected_test_predictions.csv" if paired_reference is not None else None,
     )
     pipeline_report = art / "gesture_pipeline/metrics.json"
-    if args.finger_spacing:
-        prior = json.loads((mixed_root / "metrics.json").read_text())
+    if paired_reference is not None:
+        prior = json.loads((paired_reference / "metrics.json").read_text())
         saved_detected = prior["detected_test"]["mixed"]
         reference_metrics = prior["annotated_test"]["mixed"]
     else:
@@ -260,7 +269,7 @@ def run(args):
     test_crops = feature_shards(root, "annotated_test", test, args.workers, partial(annotated_batch, photos, extract))
     annotated_report = compare(
         root, "annotated_test", test, test_crops, models, args.workers,
-        reference_scores=mixed_root / "annotated_test_predictions.csv" if args.finger_spacing else None,
+        reference_scores=paired_reference / "annotated_test_predictions.csv" if paired_reference is not None else None,
     )
     for metric in ("accuracy", "macro_f1"):
         np.testing.assert_allclose(annotated_report["baseline"][metric], reference_metrics[metric], rtol=0, atol=1e-12)
@@ -278,12 +287,15 @@ def main():
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--finger-spacing", action="store_true", help="Add opposite-edge spacing to the mixed-crop model.")
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument("--finger-spacing", action="store_true", help="Add opposite-edge spacing to the mixed-crop model.")
+    variants.add_argument("--spatial-spacing", action="store_true", help="Add position-specific spacing to the spacing model.")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
     if args.output_dir is None:
-        args.output_dir = args.artifacts / ("track_b_detector_crops_spacing" if args.finger_spacing else "track_b_detector_crops")
+        suffix = "_spatial_spacing" if args.spatial_spacing else "_spacing" if args.finger_spacing else ""
+        args.output_dir = args.artifacts / f"track_b_detector_crops{suffix}"
     args.output_dir.mkdir(parents=True, exist_ok=True)
     with (args.output_dir / "run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

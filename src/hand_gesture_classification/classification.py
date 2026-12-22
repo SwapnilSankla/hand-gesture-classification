@@ -76,8 +76,11 @@ def finger_spacing(gray, *, columns=1):
     return np.asarray(values, dtype=np.float32)
 
 
-def pixel_hog64_spacing_features(hand_crop: Image.Image) -> NDArray[np.float32]:
+def pixel_hog64_spacing_features(hand_crop: Image.Image, *, spatial: bool = False) -> NDArray[np.float32]:
     """Add opposite-edge spacing to the Track B pixels and HOG features."""
     gray64 = grayscale_crop(hand_crop, size=64)
     pixels = grayscale_pixels(gray64.resize((28, 28), Image.Resampling.BILINEAR))
-    return np.concatenate((pixels, hog_features(gray64, cell_size=8), finger_spacing(gray64)))
+    features = (pixels, hog_features(gray64, cell_size=8), finger_spacing(gray64))
+    if spatial:
+        features += (finger_spacing(gray64, columns=3),)
+    return np.concatenate(features)
