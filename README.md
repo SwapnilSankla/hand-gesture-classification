@@ -1412,3 +1412,12 @@ uv run --locked python -m hand_gesture_classification.compare_track_b_detector_c
 Keep the 2,548 input features and RBF SVM settings (`C=4`, `gamma="scale"`). Use all 65,656 annotated Track B training crops. Reuse Experiment 10's person-held-out Track A boxes on 3,000 training photos. Select up to two crops per photo with IoU ≥ 0.50, skipping a second box if its overlap with the first exceeds 0.85. The detected crops from one photo share a total sample weight of one, equal to the weight of its annotated crop.
 
 Compare both classifiers on the 16,844 annotated crops from the original Track B test split and the same 2,000 detected crops from Experiment 9. Track A supplies the same saved boxes to both models. Feature caches, the fitted SVM, metrics, and paired predictions are stored under `artifacts/track_b_detector_crops/`.
+
+The mixed model added 3,651 detector crops from 2,696 photos. Its full-data SVM fit took about 15 minutes locally.
+
+| Test crops | Photos | Annotated-only accuracy | Mixed accuracy | Annotated-only macro-F1 | Mixed macro-F1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Annotated Track B test split | 16,844 | 96.79% | 96.82% | 0.9675 | 0.9679 |
+| Fixed Track A detected test crops | 2,000 | 76.95% | 78.65% | 0.7685 | 0.7860 |
+
+On the detected crops, the mixed model fixed 50 errors and introduced 16, a net gain of 34 correct gestures. The paired 95% bootstrap interval by user for the accuracy gain was +0.93 to +2.51 percentage points. The gain was largest for boxes with IoU from 0.50 to below 0.75, where accuracy rose from 66.78% to 70.02%. On the annotated test split, the +0.036-point change had an interval of −0.090 to +0.162 percentage points.
