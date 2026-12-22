@@ -95,9 +95,13 @@ def main():
     parser.add_argument("--artifacts", type=Path, default=Path("artifacts"))
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--retain", type=float, default=.97,
+                        help="Minimum fraction of usable hand boxes to keep on the threshold split.")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
+    if not 0 < args.retain <= 1:
+        parser.error("--retain must be greater than 0 and at most 1")
     _, _, _, _, _, tune, test, _ = training_plan(args.data_dir, args.artifacts)
     test_ids = {row["image_id"] for row in load_predictions(args.artifacts / "track_a_fourth_pass/predictions.csv")}
     eligible_test = [row for row in test if row.image_id in test_ids]
@@ -126,9 +130,15 @@ def main():
         return scores
 
     tune_scores = confidence(x[tune_index])
-    positives = tune_scores[usable[tune_index]]
-    # Maximize rejection while retaining at least 90% of usable tuning boxes.
-    threshold = float(np.sort(positives)[len(positives) - int(np.ceil(.9 * len(positives)))])
+    positives = np.sort(tune_scores[usable[tune_index]])
+    if not len(positives):
+        raise ValueError("The threshold split contains no usable hand boxes.")
+    # Take the highest threshold that satisfies the hand-retention target.
+    thresholds = {
+        retention: float(positives[len(positives) - int(np.ceil(retention * len(positives)))])
+        for retention in (.90, args.retain)
+    }
+    threshold = thresholds[args.retain]
     validation = report([rows[i] for i in tune_index], tune_scores, threshold)
     scale, lr = model[0], model[1]
     coefficients = lr.coef_[0] / scale.scale_
@@ -138,7 +148,13 @@ def main():
 
     print("Checking 120 held-out pairs.", flush=True)
     test_rows = collect_parallel(args.artifacts, photos, held_out, args.workers)
-    metrics = {"tuning": validation, "test": report(test_rows, confidence(arrays(test_rows)[0]), threshold)}
+    test_scores = confidence(arrays(test_rows)[0])
+    metrics = {
+        "tuning_target": args.retain, "tuning": validation,
+        "test": report(test_rows, test_scores, threshold),
+        "original_threshold": thresholds[.90],
+        "original_test": report(test_rows, test_scores, thresholds[.90]),
+    }
     output = args.artifacts / "camera_hand_gate"
     output.mkdir(exist_ok=True)
     save_json(output / "gate.json", gate)
