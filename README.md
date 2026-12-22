@@ -1102,6 +1102,16 @@ The grid covered 37 settings. The existing threshold of 0.55 and movement fracti
 
 On the same 2,000 test photos, the replay reproduced all Experiment 7 boxes and stayed within the 150-candidate budget. The notebook's IoU reproduced **0.7066 mean IoU**, **87.85% (1,757/2,000) at IoU ≥ 0.50**, and **54.65% (1,093/2,000) at IoU ≥ 0.75**.
 
+#### Experiment 9 — Refine the fused winning box with a fourth edge pass
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_fourth_pass
+```
+
+Sample 3,000 photos from people absent from both the 25k appearance verifier and the 5k meta-ranker training samples. Refit the supporting classifier, crop scorer, and foreground map on cached features from 16,000 photos outside those people. Run the fixed appearance verifier and meta-ranker on proposals from person-held-out detectors and first three refinement passes. Train on the fused winners with IoU at least 0.25.
+
+Extract fresh HOG and colour cues from the winning box and a 1.5× context crop. Fit four regressors for the left, top, right, and bottom edge displacements, clipped to 25% of the input box width or height per edge. Choose the correction strength using the saved Experiment 7 winners on the same 1,000 tuning photos. Evaluate the locked strength using the saved winners on the same 2,000 test photos. If tuning selects zero strength, compare the strongest nonzero setting as a diagnostic. Results and checkpoints are under `artifacts/track_a_fourth_pass/`.
+
 ## Track B baseline
 
 ### 1. Prepare the data

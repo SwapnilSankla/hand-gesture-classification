@@ -117,7 +117,9 @@ def fit_edge_models(root, shards, targets, include=None):
         return tuple(joblib.load(path) for path in paths)
     scratch = root / "edge_matrix.npy"
     size = len(targets) if include is None else int(include.sum())
-    matrix = np.lib.format.open_memmap(scratch, mode="w+", dtype=np.float64, shape=(size, RANK_FEATURES))
+    with np.load(shards[0]) as shard:
+        width = shard["features"].shape[1]
+    matrix = np.lib.format.open_memmap(scratch, mode="w+", dtype=np.float64, shape=(size, width))
     start = 0
     source_start = 0
     for file in shards:
