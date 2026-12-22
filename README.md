@@ -1504,3 +1504,11 @@ Refit the mixed-crop SVM on the same 65,656 annotated crops and 3,651 person-hel
 | Fixed Track A detected test crops | 2,000 | 79.10% | **79.80%** | 0.7905 | **0.7980** |
 
 The annotated split gained 33 correct predictions. The paired 95% user-bootstrap interval was +0.05 to +0.34 percentage points. On annotated crops, `one` ↔ `two_up` dropped from 77 to 69 errors and `peace` ↔ `two_up` dropped from 48 to 40. The detected split gained 14 correct predictions, with an interval of +0.05 to +1.35 percentage points. Its corresponding pair counts were 19 to 19 and 9 to 10.
+
+### Train Track B on the Kaggle crop recipe
+
+```sh
+uv run --locked python -m hand_gesture_classification.train_track_b_course_crops
+```
+
+Train a separate Track B model for the Kaggle input format. Use the 65,656 annotated training photos and turn each into a 64 × 64 RGB crop with the course's supplied `dataset/track_b_data/crop_recipe.py`. Keep the position-specific spacing features, scaler, and RBF SVM settings. The comparison feeds identically prepared crops from the 16,844 original person-held-out photos to both the current Gesture Lab classifier and the new course-crop model. It also reports the same 2,000-photo subset used to diagnose the crop mismatch. Model, feature checkpoints, paired predictions, and metrics are under `artifacts/track_b_course_crops/`.

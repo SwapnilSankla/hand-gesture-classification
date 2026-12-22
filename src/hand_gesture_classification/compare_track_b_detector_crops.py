@@ -114,8 +114,8 @@ def fit(root, train, annotated, detected):
     path = root / "model.joblib"
     if path.is_file() and (root / "fit.json").is_file():
         return joblib.load(path, mmap_mode="r"), json.loads((root / "fit.json").read_text())
-    detector_labels = read_arrays(detected, "labels")
-    if not len(detector_labels):
+    detector_labels = read_arrays(detected, "labels") if detected else np.empty(0, dtype=str)
+    if detected and not len(detector_labels):
         raise ValueError("No detector-generated crops passed the training IoU threshold.")
     with np.load(annotated[0]) as batch:
         width = batch["features"].shape[1]
@@ -129,7 +129,8 @@ def fit(root, train, annotated, detected):
     if offset != len(data):
         raise ValueError("The cached crop counts do not match the training labels.")
     labels = np.r_[np.asarray([row.sign for row in train]), detector_labels]
-    weights = np.r_[np.ones(len(train)), read_arrays(detected, "weights")]
+    detector_weights = read_arrays(detected, "weights") if detected else np.empty(0)
+    weights = np.r_[np.ones(len(train)), detector_weights]
     print(f"Fitting SVC(C=4) on {len(train):,} annotated crops and {len(detector_labels):,} detector crops.", flush=True)
     started = perf_counter()
     model = make_pipeline(StandardScaler(), SVC(kernel="rbf", C=4, gamma="scale", cache_size=1536, verbose=True))
