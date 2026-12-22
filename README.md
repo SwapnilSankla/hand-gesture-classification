@@ -1184,6 +1184,16 @@ The scorer trained on 15,000 candidates from 2,677 people. Tuning selected a wei
 
 The reranker changed the winning candidate on 88 test photos. The paired mean-IoU change was −0.0004, with a 95% bootstrap interval by user of −0.0014 to +0.0007. The notebook's IoU function reproduced both sets of test scores. Experiment 9 remains the reference.
 
+#### Experiment 11 — Correct the fourth-pass winner with edge profiles
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_fifth_pass
+```
+
+Reuse the person-held-out winners from Experiment 10's cross-fitted fourth-pass models. Keep boxes with IoU of at least 0.25 for training. At 13 positions across each edge, measure the change in luminance, chroma, and the existing foreground mask. Summarize each signal over the full edge and over four segments. Fit four regressors for the normalized displacements of the four sides.
+
+Keep the original candidate picks and fusion. Tune the fraction of the predicted correction to apply on the same 1,000 photos, including zero. Compare the locked setting on the same 2,000 photos against the submitted fourth-pass model. The runner records the strongest nonzero setting as a diagnostic if tuning selects zero. Outputs are in `artifacts/track_a_fifth_pass/`.
+
 ## Track B baseline
 
 ### 1. Prepare the data

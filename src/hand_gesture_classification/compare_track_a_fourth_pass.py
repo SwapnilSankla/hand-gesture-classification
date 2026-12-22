@@ -90,13 +90,13 @@ def training_batch(score, photos, colour, start, rows):
     }
 
 
-def evaluate_batch(photos, colour, model, boxes, strengths, start, rows):
+def evaluate_batch(photos, colour, model, boxes, strengths, start, rows, *, extract=fresh_features):
     before = boxes[start:start + len(rows)]
     truth = truth_corners(np.asarray([row.box for row in rows]))
     after = np.repeat(before[:, None, :], len(strengths), axis=1)
     valid = (before[:, 2:] > before[:, :2]).all(axis=1)
     if valid.any() and any(strengths):
-        features = fresh_features(photos, [row for row, keep in zip(rows, valid, strict=True) if keep], before[valid], colour)
+        features = extract(photos, [row for row, keep in zip(rows, valid, strict=True) if keep], before[valid], colour)
         corrected = apply_edge_pass(before[valid], features, model)
         after[valid] += (corrected - before[valid])[:, None, :] * np.asarray(strengths)[None, :, None]
     scores = np.column_stack([ious_for_boxes(after[:, i], truth) for i in range(len(strengths))])
