@@ -14,7 +14,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
-from .classification import grayscale_crop, grayscale_pixels, hog_features
+from .classification import finger_spacing, grayscale_crop, grayscale_pixels, hog_features
 from .compare_track_b import comparison_sample
 from .compare_track_b_detector_crops import detector_training_rows
 from .data import load_hand_crop, read_annotations, split_by_person
@@ -25,28 +25,6 @@ from .train_track_a_full import SEED, save_json
 
 ARMS = ("pixels_hog64", "pixels_hog64_spacing", "pixels_hog96")
 CONFUSIONS = (("one", "two_up"), ("peace", "two_up"))
-
-
-def finger_spacing(gray):
-    """Summarize opposite edges across multiple finger widths and tilts."""
-    gray = np.asarray(gray, dtype=np.float32) / 255
-    dy, dx = np.gradient(gray)
-    values = []
-    # Parallel finger sides have opposite gradient signs. Evaluate across the
-    # sides at several inclinations, then summarize by vertical hand region.
-    for slope in (-0.5, 0.0, 0.5):
-        edge = (dx + slope * dy) / np.sqrt(1 + slope**2)
-        for width in (2, 4, 6, 8, 12, 16):
-            shift = round(width * slope)
-            left = edge[8:56, :-width]
-            right = edge[8 + shift:56 + shift, width:]
-            opposite = np.sqrt(np.maximum(-left * right, 0))
-            strength = (np.abs(left) + np.abs(right)) / 2
-            for segment in np.array_split(np.arange(len(left)), 4):
-                rows = slice(segment[0], segment[-1] + 1)
-                values.append(opposite[rows].sum() / max(strength[rows].sum(), 1e-6))
-                values.append(opposite[rows].mean())
-    return np.asarray(values, dtype=np.float32)
 
 
 def representations(crop):

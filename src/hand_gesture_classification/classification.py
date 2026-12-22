@@ -47,3 +47,32 @@ def pixel_hog64_features(
         grayscale_64 = grayscale_64.rotate(angle, Image.Resampling.BILINEAR, translate=shift, fillcolor=0)
     grayscale_28 = grayscale_64.resize((28, 28), Image.Resampling.BILINEAR)
     return np.concatenate((grayscale_pixels(grayscale_28), hog_features(grayscale_64, cell_size=8)))
+
+
+def finger_spacing(gray):
+    """Summarize opposite edges across multiple finger widths and tilts."""
+    gray = np.asarray(gray, dtype=np.float32) / 255
+    dy, dx = np.gradient(gray)
+    values = []
+    # Parallel finger sides have opposite gradient signs. Evaluate across the
+    # sides at several inclinations, then summarize by vertical hand region.
+    for slope in (-0.5, 0.0, 0.5):
+        edge = (dx + slope * dy) / np.sqrt(1 + slope**2)
+        for width in (2, 4, 6, 8, 12, 16):
+            shift = round(width * slope)
+            left = edge[8:56, :-width]
+            right = edge[8 + shift:56 + shift, width:]
+            opposite = np.sqrt(np.maximum(-left * right, 0))
+            strength = (np.abs(left) + np.abs(right)) / 2
+            for segment in np.array_split(np.arange(len(left)), 4):
+                rows = slice(segment[0], segment[-1] + 1)
+                values.append(opposite[rows].sum() / max(strength[rows].sum(), 1e-6))
+                values.append(opposite[rows].mean())
+    return np.asarray(values, dtype=np.float32)
+
+
+def pixel_hog64_spacing_features(hand_crop: Image.Image) -> NDArray[np.float32]:
+    """Add opposite-edge spacing to the Track B pixels and HOG features."""
+    gray64 = grayscale_crop(hand_crop, size=64)
+    pixels = grayscale_pixels(gray64.resize((28, 28), Image.Resampling.BILINEAR))
+    return np.concatenate((pixels, hog_features(gray64, cell_size=8), finger_spacing(gray64)))

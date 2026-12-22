@@ -1431,3 +1431,21 @@ uv run --locked python -m hand_gesture_classification.compare_track_b_finger_fea
 Use the same 10,000 training photos and three person-grouped folds as the Track B tuning experiments. Refit the mixed-crop SVM recipe in each fold. All arms use the same annotated samples, qualifying detector crops from those same training photos, weights, and SVM settings. Score on annotated crops from the fold's held-out people.
 
 Compare the current 2,548 features with two alternatives. Append 144 gradient correlation features to measure the distance between opposite edges across six widths and three inclinations, or compute HOG on a 96 × 96 crop to preserve finer local orientations. Save per-photo predictions, mean fold metrics, and counts for `one` versus `two_up` and `peace` versus `two_up` in `artifacts/track_b_finger_features/`.
+
+The original checkpoint's annotated-test errors included 43 `one` crops predicted as `two_up`, 53 in the reverse direction, 37 `peace` crops predicted as `two_up`, and 26 in the reverse direction. In a 20-crop review, touching or overlapping fingers made some `two_up` examples look like `one`. Separation and tilt varied among the `peace` and `two_up` examples.
+
+| Features on the same three folds | Mean accuracy | Mean macro-F1 | `one` ↔ `two_up` | `peace` ↔ `two_up` |
+| --- | ---: | ---: | ---: | ---: |
+| Current pixels + HOG64 | 93.68% | 0.9369 | 109 | 48 |
+| Pixels + HOG64 + edge spacing | **94.26%** | **0.9427** | **97** | **39** |
+| Pixels + HOG96 | 93.74% | 0.9374 | 101 | 45 |
+
+The spacing features improved accuracy on all three folds. The paired accuracy change was +0.58 percentage points, with a 95% bootstrap interval by user of +0.33 to +0.83 points.
+
+### Full-data evaluation of finger-spacing features
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_b_detector_crops --finger-spacing
+```
+
+Add the 144 edge-spacing features to the mixed-crop model with the same 65,656 annotated crops, 3,651 person-held-out detector crops, weights, and SVM settings. Load the mixed model's saved per-photo predictions as the paired reference and verify their photo identities and metrics. Score the new model on the original 16,844 annotated crops and the same 2,000 detected crops. Outputs are under `artifacts/track_b_detector_crops_spacing/`.
