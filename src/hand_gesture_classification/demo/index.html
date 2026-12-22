@@ -23,7 +23,6 @@
           </div>
           <canvas id="preview" hidden aria-label="Analyzed frame with hand bounding box"></canvas>
           <video id="video" autoplay muted playsinline hidden aria-label="Live camera preview"></video>
-          <canvas id="overlay" hidden aria-hidden="true"></canvas>
         </div>
         <div class="controls">
           <button type="button" id="camera">Start camera</button>
@@ -38,6 +37,10 @@
           <p>Best gesture match</p>
           <output id="gesture" aria-live="off">—</output>
         </div>
+        <figure id="analyzed" hidden>
+          <figcaption>Analyzed frame</figcaption>
+          <canvas id="analyzed-frame" aria-label="Camera frame used for this prediction with its hand box"></canvas>
+        </figure>
         <dl class="metrics">
           <div><dt>Hand detection</dt><dd id="detection">—</dd></div>
           <div><dt>Gesture classification</dt><dd id="classification">—</dd></div>

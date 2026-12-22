@@ -9,7 +9,7 @@ uv sync --locked
 uv run --locked python -m hand_gesture_classification.live_demo
 ```
 
-Open [Gesture Lab](http://127.0.0.1:8000), then use **Start camera** or **Upload image**. The camera preview plays continuously. Inference processes one frame at a time and overlays the latest hand box. An uploaded photo shows its own box. It shows separate timings for detection and classification. Frames stay on the local machine. Use `--port` to change the port or `--artifacts` to point to another copy of the saved checkpoints.
+Open [Gesture Lab](http://127.0.0.1:8000), then use **Start camera** or **Upload image**. The camera preview plays continuously. Inference processes one frame at a time. The prediction panel draws the hand box on the analyzed frame beside the live preview. An uploaded photo shows its own box. It shows separate timings for detection and classification. Frames stay on the local machine. Use `--port` to change the port or `--artifacts` to point to another copy of the saved checkpoints.
 
 The recognition path uses the Experiment 9 detector and its fourth refinement pass, crops the resulting hand box, and runs the final Track B pixels + HOG RBF SVM. The models expect one visible hand and have no calibrated rejection threshold for empty frames. Camera mode scans a smaller frame with a reduced candidate budget and classifies the resulting crop from the original camera frame. Uploaded photos use the full detector. On 80 held-out photos resized to webcam dimensions, median inference dropped from 794 ms to 410 ms, and 90th-percentile latency dropped from 906 ms to 482 ms. On this subset, gesture accuracy was 72.50% in both modes and mean box IoU was 0.7216 with the full detector and 0.6772 in camera mode.
 

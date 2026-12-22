@@ -1,6 +1,7 @@
 const video = document.querySelector('#video');
 const preview = document.querySelector('#preview');
-const overlay = document.querySelector('#overlay');
+const analyzed = document.querySelector('#analyzed');
+const analyzedFrame = document.querySelector('#analyzed-frame');
 const input = document.querySelector('#file');
 const camera = document.querySelector('#camera');
 const empty = document.querySelector('#empty');
@@ -10,7 +11,7 @@ const label = document.querySelector('#gesture');
 const capture = document.createElement('canvas');
 const captureContext = capture.getContext('2d', { alpha: false });
 const previewContext = preview.getContext('2d', { alpha: false });
-const overlayContext = overlay.getContext('2d');
+const analyzedContext = analyzedFrame.getContext('2d', { alpha: false });
 const fields = ['detection', 'classification', 'total'];
 
 let stream;
@@ -28,19 +29,28 @@ function stopCamera() {
   stream = undefined;
   video.srcObject = null;
   video.hidden = true;
-  overlay.hidden = true;
+  if (!analyzed.hidden) showPhoto(analyzedFrame);
+  analyzed.hidden = true;
   empty.hidden = !preview.hidden;
   camera.textContent = 'Start camera';
 }
 
 function clearPrediction() {
+  analyzed.hidden = true;
   preview.hidden = true;
   empty.hidden = false;
   label.textContent = '—';
   for (const field of fields) document.getElementById(field).textContent = '—';
 }
 
-function drawBox(context, width, height, box) {
+function drawFrame(context, frame, box) {
+  const { width, height } = frame;
+  const canvas = context.canvas;
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  context.drawImage(frame, 0, 0);
   if (!box) return;
   const [left, top, right, bottom] = box;
   context.strokeStyle = '#a4f0c2';
@@ -48,25 +58,10 @@ function drawBox(context, width, height, box) {
   context.strokeRect(left * width, top * height, (right - left) * width, (bottom - top) * height);
 }
 
-function drawPhoto(frame, box) {
-  if (preview.width !== frame.width || preview.height !== frame.height) {
-    preview.width = frame.width;
-    preview.height = frame.height;
-  }
-  previewContext.drawImage(frame, 0, 0);
-  drawBox(previewContext, frame.width, frame.height, box);
+function showPhoto(frame, box) {
+  drawFrame(previewContext, frame, box);
   empty.hidden = true;
   preview.hidden = false;
-}
-
-function drawOverlay(box) {
-  const { videoWidth: width, videoHeight: height } = video;
-  if (overlay.width !== width || overlay.height !== height) {
-    overlay.width = width;
-    overlay.height = height;
-  }
-  overlayContext.clearRect(0, 0, width, height);
-  drawBox(overlayContext, width, height, box);
 }
 
 async function analyze(image, width, height, limit, token, live = false) {
@@ -79,7 +74,7 @@ async function analyze(image, width, height, limit, token, live = false) {
     captureContext.fillStyle = '#ffffff';
     captureContext.fillRect(0, 0, capture.width, capture.height);
     captureContext.drawImage(image, 0, 0, capture.width, capture.height);
-    if (!live && preview.hidden) drawPhoto(capture);
+    if (!live && preview.hidden) showPhoto(capture);
     const frame = await new Promise((resolve) => capture.toBlob(resolve, 'image/jpeg', 0.92));
     if (generation !== token) return;
     if (!frame) throw new Error('Could not capture an image from this source.');
@@ -87,8 +82,12 @@ async function analyze(image, width, height, limit, token, live = false) {
     const prediction = await reply.json();
     if (!reply.ok) throw new Error(prediction.error);
     if (generation !== token) return;
-    if (live) drawOverlay(prediction.box);
-    else drawPhoto(capture, prediction.box);
+    if (live) {
+      drawFrame(analyzedContext, capture, prediction.box);
+      analyzed.hidden = false;
+    } else {
+      showPhoto(capture, prediction.box);
+    }
     label.textContent = prediction.gesture?.replaceAll('_', ' ') ?? 'No candidate';
     for (const field of fields) {
       document.getElementById(field).textContent = `${prediction.timing_ms[field].toFixed(0)} ms`;
@@ -129,8 +128,6 @@ camera.addEventListener('click', async () => {
     camera.textContent = 'Stop camera';
     empty.hidden = true;
     video.hidden = false;
-    drawOverlay(null);
-    overlay.hidden = false;
     message('Analyzing camera frames…');
     while (generation === token && video.videoWidth) {
       await analyze(video, video.videoWidth, video.videoHeight, 640, token, true);
