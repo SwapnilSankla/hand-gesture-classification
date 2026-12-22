@@ -160,10 +160,13 @@ def fit_meta_ranker(root, files, workers):
 
 
 def score_batch(photos, settings, colour, selectors, blend, fusion, vote_weight, verifier_weight, verifier, meta_ranker,
-                detectors, refiners, folds, weights, _start, rows):
-    scores = np.zeros((len(rows), len(weights)))
-    boxes = np.zeros((len(rows), len(weights), 4))
-    ranks = np.zeros((len(rows), len(weights)), dtype=np.int16)
+                detectors, refiners, folds, weights, _start, rows, *, fusion_grid=None):
+    if fusion_grid is not None and len(weights) != 1:
+        raise ValueError("Fusion tuning requires one frozen meta-ranker weight.")
+    columns = len(fusion_grid) if fusion_grid is not None else len(weights)
+    scores = np.zeros((len(rows), columns))
+    boxes = np.zeros((len(rows), columns, 4))
+    ranks = np.zeros((len(rows), columns), dtype=np.int16)
     counts = np.zeros((len(rows), 2), dtype=np.int16)
     coverage = np.zeros((len(rows), len(TOP_K)))
     classifier, scorer, foreground = selectors
@@ -197,18 +200,110 @@ def score_batch(photos, settings, colour, selectors, blend, fusion, vote_weight,
 
         for col, weight in enumerate(weights):
             if weight == 0.0:
-                winner = int(np.argmax(base_unified))
-                fused = fuse_candidate(refined, seeds, u_voters, winner, (fusion,))[0]
+                winner, voters = int(np.argmax(base_unified)), u_voters
             else:
                 blended = base_unified + weight * meta_pred
                 m_order = np.argsort(-blended, kind="stable")
-                m_voters = distinct_seed_voters(seeds, m_order)
+                voters = distinct_seed_voters(seeds, m_order)
                 winner = int(np.argmax(blended))
-                fused = fuse_candidate(refined, seeds, m_voters, winner, (fusion,))[0]
-            ranks[i, col] = positions[winner]
-            boxes[i, col] = fused
-            scores[i, col] = ious_for_boxes(fused[None, :], truth)[0]
+            destination = slice(None) if fusion_grid is not None else slice(col, col + 1)
+            fused = fuse_candidate(refined, seeds, voters, winner, fusion_grid or (fusion,))
+            ranks[i, destination] = positions[winner]
+            boxes[i, destination] = fused
+            scores[i, destination] = ious_for_boxes(fused, truth)
     return {"scores": scores, "boxes": boxes, "ranks": ranks, "counts": counts, "coverage": coverage}
+
+
+def replay_fusion(files, original, column):
+    for key in ("scores", "boxes", "ranks"):
+        np.testing.assert_allclose(read_arrays(files, key)[:, 0], read_arrays(original, key)[:, column], atol=1e-12)
+    for key in ("counts", "coverage"):
+        np.testing.assert_array_equal(read_arrays(files, key), read_arrays(original, key))
+
+
+def tune_fusion(root, tuning, test, selectors, scorer, blend, fusion, vote, verifier_weight, verifier, detectors,
+                refiners, folds, final_detector, final_refiner, model_inputs, workers):
+    source = root
+    root = source / "fusion_tuning"
+    root.mkdir(exist_ok=True)
+    saved_weights = json.loads((source / "tuning_metrics.json").read_text())
+    tune_weight, test_weight = saved_weights["selected_weight"], saved_weights["tested_weight"]
+    if tune_weight != test_weight:
+        raise ValueError("The saved tuning and test meta-ranker weights differ.")
+    meta_ranker = joblib.load(source / "meta_ranker.joblib")
+    settings = (fusion, (0.0, 0.0)) + tuple(
+        (overlap, movement)
+        for overlap in (0.40, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85)
+        for movement in (0.25, 0.50, 0.75, 1.0)
+        if (overlap, movement) != fusion
+    )
+    sources = [source / name for name in ("run.json", "tuning_metrics.json", "predictions.csv", "meta_ranker.joblib")]
+    anchors = {
+        "schema": 1, "settings": [list(pair) for pair in settings],
+        "input_sha256": [digest(path) for path in (*sources, *model_inputs)],
+    }
+    manifest = root / "run.json"
+    if manifest.exists() and json.loads(manifest.read_text()) != anchors:
+        raise ValueError("The fusion checkpoints use different inputs.")
+    save_json(manifest, anchors)
+
+    def score_split(split, rows, selector, model_detectors, model_refiners, fold_by_user, grid):
+        files = feature_shards(root, split, rows, workers, partial(
+            scorer, selector, blend, fusion, vote, verifier_weight, verifier, meta_ranker,
+            model_detectors, model_refiners, fold_by_user, (tune_weight,), fusion_grid=grid,
+        ))
+        return files, [source / split / path.name for path in files]
+
+    files, original = score_split("tuning", tuning, selectors[0], detectors, refiners, folds, settings)
+    replay_fusion(files, original, META_WEIGHTS.index(tune_weight))
+    tuning_scores = read_arrays(files, "scores").mean(axis=0)
+    chosen = int(tuning_scores.argmax())
+    selected = settings[chosen]
+    report = {
+        "tuning_photos": len(tuning), "meta_weight": tune_weight,
+        "reference_setting": fusion, "selected_setting": selected,
+        "tuning_reference_mean_iou": float(tuning_scores[0]),
+        "tuning_selected_mean_iou": float(tuning_scores[chosen]),
+        "tuning_no_fusion_mean_iou": float(tuning_scores[1]),
+        "tuning_grid": [
+            {"minimum_neighbor_iou": overlap, "movement_fraction": movement, "mean_iou": mean}
+            for (overlap, movement), mean in zip(settings, tuning_scores.tolist(), strict=True)
+        ],
+    }
+    save_json(root / "tuning_metrics.json", report)
+    print(f"Fusion tuning: {tuning_scores[0]:.4f} → {tuning_scores[chosen]:.4f}; selected {selected}.", flush=True)
+
+    files, original = score_split("test", test, selectors[1], (final_detector,), (final_refiner,), None, (fusion, selected))
+    replay_fusion(files, original, 1)
+    before, after = read_arrays(files, "scores").T
+    ranks = read_arrays(files, "ranks")
+    np.testing.assert_array_equal(ranks[:, 0], ranks[:, 1])
+    boxes = read_arrays(files, "boxes")
+    counts = read_arrays(files, "counts")
+    previous = load_predictions(source / "predictions.csv")
+    if [(row.image_id, row.user_id) for row in test] != [(row["image_id"], row["user_id"]) for row in previous]:
+        raise ValueError("The test identities differ from the saved meta-ranker run.")
+    np.testing.assert_allclose(before, [float(row["meta_iou"]) for row in previous], rtol=0, atol=1e-12)
+    report |= {
+        "test_photos": len(test), "reference_mean_iou": float(before.mean()), "tuned_mean_iou": float(after.mean()),
+        "mean_iou_gain_ci_95_by_user": mean_gain_interval(after - before, [row.user_id for row in test], SEED),
+        "iou_at_least_0_5": paired_threshold(before, after, 0.5, label="tuned"),
+        "iou_at_least_0_75": paired_threshold(before, after, 0.75, label="tuned"),
+        "moved_boxes": int(np.any(boxes[:, 0] != boxes[:, 1], axis=1).sum()),
+        "max_refined_proposals": int(counts.sum(axis=1).max()),
+    }
+    if report["max_refined_proposals"] > TOP_K[-1]:
+        raise ValueError("The fixed proposal budget was exceeded.")
+    output = root / "predictions.csv"
+    temp = output.with_suffix(".csv.tmp")
+    with temp.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("image_id", "user_id", "reference_iou", "tuned_iou", *COORDINATES))
+        writer.writerows((row.image_id, row.user_id, a, b, *box)
+                         for row, a, b, box in zip(test, before, after, boxes[:, 1], strict=True))
+    temp.replace(output)
+    save_json(root / "metrics.json", report)
+    print(json.dumps({key: value for key, value in report.items() if key != "tuning_grid"}, indent=2), flush=True)
 
 
 def run(args):
@@ -251,7 +346,10 @@ def run(args):
               "verifier_weight": args.verifier_weight, "weights": list(META_WEIGHTS)}
     if manifest.is_file() and json.loads(manifest.read_text()) != config:
         raise ValueError("Existing checkpoints use different settings.")
-    save_json(manifest, config)
+    if args.tune_fusion and not manifest.is_file():
+        raise ValueError("Fusion tuning requires a completed meta-ranker run.")
+    if not args.tune_fusion:
+        save_json(manifest, config)
 
     baseline = joblib.load(full_path)
     photos = args.data_dir / "photos/train"
@@ -262,6 +360,23 @@ def run(args):
     verifier = joblib.load(verifier_dir / "verifier.joblib")
     tune_selector = tuple(map(joblib.load, selector_paths[0]))
     final_selector = tuple(map(joblib.load, selector_paths[1]))
+
+
+    if args.tune_fusion:
+        model_inputs = [
+            args.data_dir / "train.csv", full_path, frozen_path, combined / "tuning_metrics.json",
+            verifier_dir / "verifier.joblib", *first, *detector_pair,
+            *(path for pair in (*detector_folds, *selector_paths) for path in pair),
+            *(directory / f"{edge}.joblib" for directory in (*second, *third, *edges) for edge in EDGES),
+        ]
+        final_detector = tuple(map(load_detector, detector_pair))
+        final_refiner = baseline["refiners"], tuple(map(load_edges, edges))
+        tune_fusion(
+            root, tuning, test, (tune_selector, final_selector), partial(score_batch, photos, settings, colour),
+            blend, fusion, vote, args.verifier_weight, verifier, fold_detectors, fold_refiners, folds,
+            final_detector, final_refiner, model_inputs, args.workers,
+        )
+        return
 
     train_files = feature_shards(root, "training", training, args.workers, partial(
         training_batch, photos, settings, colour, tune_selector, blend, vote, args.verifier_weight, verifier,
@@ -341,7 +456,10 @@ def main():
     parser.add_argument("--verifier-photos", type=int, default=VERIFIER_TRAIN_PHOTOS)
     parser.add_argument("--verifier-weight", type=float, default=VERIFIER_WEIGHT)
     parser.add_argument("--train-photos", type=int, default=TRAIN_PHOTOS)
+    parser.add_argument("--tune-fusion", action="store_true", help="Tune box fusion for a completed meta-ranker run.")
     args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("--workers must be positive")
     args.output_dir.mkdir(parents=True, exist_ok=True)
     with (args.output_dir / "run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

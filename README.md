@@ -1087,6 +1087,17 @@ Training the 24-feature meta-ranker on 734,183 candidates from 5,000 leakage-fre
 
 The meta-ranker gained +0.0044 mean IoU over the 25k verifier (95% user-bootstrap CI: +0.0020 to +0.0071), recovering 18 misses and losing 16 at IoU ≥ 0.5.
 
+#### Experiment 8 — Tune box fusion for the 25k verifier and 5k meta-ranker
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_meta_ranker \
+  --verifier-dir artifacts/track_a_hand_appearance_25k --verifier-photos 25000 \
+  --verifier-weight 8.0 --train-photos 5000 \
+  --output-dir artifacts/track_a_meta_ranker_25k --tune-fusion
+```
+
+Use the completed Experiment 7 checkpoints. Keep the 150-candidate budget, detector, refined boxes, meta-ranker winners, and distinct-window voters. Select the minimum overlap for fusion neighbors and the fraction of the move toward their weighted average on the same 1,000 tuning photos. Include the previous settings and a no-fusion comparison. Freeze the chosen settings for the 2,000-photo test. The runner checks the saved Experiment 7 boxes and writes paired predictions and metrics under `artifacts/track_a_meta_ranker_25k/fusion_tuning/`.
+
 ## Track B baseline
 
 ### 1. Prepare the data
