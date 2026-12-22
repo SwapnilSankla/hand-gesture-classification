@@ -22,7 +22,8 @@
             <p>or upload an image to classify a gesture.</p>
           </div>
           <canvas id="preview" hidden aria-label="Analyzed frame with hand bounding box"></canvas>
-          <video id="video" autoplay muted playsinline hidden></video>
+          <video id="video" autoplay muted playsinline hidden aria-label="Live camera preview"></video>
+          <canvas id="overlay" hidden aria-hidden="true"></canvas>
         </div>
         <div class="controls">
           <button type="button" id="camera">Start camera</button>

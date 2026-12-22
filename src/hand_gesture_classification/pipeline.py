@@ -21,6 +21,8 @@ from .track_a_selection_trials import distinct_seed_voters
 
 
 TRACK_B_MODEL = "track_b_full_c4_hog64/model.joblib"
+CAMERA_SCAN_SIDE = 480
+CAMERA_SHORTLIST_LIMIT = 16
 
 
 def crop_hand(photo, box):
@@ -69,11 +71,12 @@ class GesturePipeline:
         )
         self.classifier = joblib.load(artifacts / TRACK_B_MODEL)
 
-    def detect(self, photo: Image.Image):
+    def detect(self, photo: Image.Image, *, shortlist_limit: int | None = None):
         if min(photo.size) < 64:
             return None
+        settings = self.settings if shortlist_limit is None else {**self.settings, "shortlist_limit": shortlist_limit}
         selection = candidate_scores(
-            photo, self.settings, self.colour, *self.selection, self.detectors, self.refiners,
+            photo, settings, self.colour, *self.selection, self.detectors, self.refiners,
         )
         if selection is None:
             return None
@@ -84,10 +87,15 @@ class GesturePipeline:
         corrected = apply_edge_pass(fused, features_for_boxes(photo, fused, self.colour), self.fourth_edges)
         return (fused + self.edge_strength * (corrected - fused))[0]
 
-    def predict(self, photo: Image.Image) -> dict:
+    def predict(self, photo: Image.Image, *, camera: bool = False) -> dict:
         started = perf_counter()
         photo = ImageOps.exif_transpose(photo).convert("RGB")
-        box = self.detect(photo)
+        if camera:
+            scan = photo.copy()
+            scan.thumbnail((CAMERA_SCAN_SIDE, CAMERA_SCAN_SIDE), Image.Resampling.LANCZOS)
+            box = self.detect(scan, shortlist_limit=CAMERA_SHORTLIST_LIMIT)
+        else:
+            box = self.detect(photo)
         detected = perf_counter()
         gesture = None if box is None else str(classify_crops(self.classifier, [crop_hand(photo, box)])[0])
         finished = perf_counter()

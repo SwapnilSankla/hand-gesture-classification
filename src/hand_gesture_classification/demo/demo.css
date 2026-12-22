@@ -22,7 +22,7 @@ h2 { font-size: 1rem; margin: 0; font-weight: 650; }
 #source, #status { font-size: .85rem; color: var(--muted); }
 .viewport { aspect-ratio: 4 / 3; border: 1px solid #303a34; background: #101512; border-radius: 12px; overflow: hidden; display: grid; place-items: center; }
 .viewport > * { grid-area: 1 / 1; }
-#preview { display: block; width: 100%; height: 100%; object-fit: contain; }
+#preview, #video, #overlay { display: block; width: 100%; height: 100%; object-fit: contain; }
 #empty { text-align: center; padding: 12px; }
 #empty p { margin: .35em 0; }
 #empty p + p { color: var(--muted); font-size: .9rem; }
@@ -49,3 +49,5 @@ dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; font-si
   .layout { grid-template-columns: 1fr; }
   .panel { padding: 14px; }
 }
+
+#overlay { pointer-events: none; }

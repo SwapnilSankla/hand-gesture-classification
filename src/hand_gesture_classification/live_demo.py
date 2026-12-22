@@ -35,7 +35,7 @@ def handler(pipeline):
             self.connection.settimeout(15)
 
         def log_request(self, code="-", size="-"):
-            if self.path != "/predict" or str(code) != "200":
+            if self.path not in {"/predict", "/predict/live"} or str(code) != "200":
                 super().log_request(code, size)
 
         def send_content(self, status, media_type, content):
@@ -59,7 +59,7 @@ def handler(pipeline):
             self.send_content(HTTPStatus.OK, content_type, assets.joinpath(name).read_bytes())
 
         def do_POST(self):
-            if self.path != "/predict":
+            if self.path not in {"/predict", "/predict/live"}:
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
             origin = self.headers.get("Origin")
@@ -84,7 +84,7 @@ def handler(pipeline):
                         return
                     photo.load()
                     with model_lock:
-                        result = pipeline.predict(photo)
+                        result = pipeline.predict(photo, camera=self.path == "/predict/live")
             except (OSError, Image.DecompressionBombError):
                 self.json_response(HTTPStatus.BAD_REQUEST, {"error": "The image could not be read."})
                 return
