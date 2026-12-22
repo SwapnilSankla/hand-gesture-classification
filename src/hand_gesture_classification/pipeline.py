@@ -52,11 +52,10 @@ def accept_camera_candidate(evidence):
     return expit(evidence @ coefficients + intercept) >= threshold
 
 
-class GesturePipeline:
-    """Keep the fitted models in memory across frames."""
+class TrackADetector:
+    """Load the Track A detector independently of gesture classification."""
 
-    def __init__(self, artifacts: Path, *, track_b_model: Path | None = None,
-                 track_b_features=pixel_hog64_features):
+    def __init__(self, artifacts: Path):
         combined = artifacts / "track_a_fine_combined"
         coarse = artifacts / "track_a_full_combined"
         meta = artifacts / "track_a_meta_ranker_25k"
@@ -87,8 +86,6 @@ class GesturePipeline:
             joblib.load(artifacts / "track_a_hand_appearance_25k/verifier.joblib"),
             joblib.load(meta / "meta_ranker.joblib"),
         )
-        self.classifier = joblib.load(track_b_model if track_b_model is not None else artifacts / TRACK_B_MODEL)
-        self.track_b_features = track_b_features
 
     def camera_candidate(self, photo: Image.Image):
         scan = photo.copy()
@@ -117,6 +114,16 @@ class GesturePipeline:
         box = (fused + self.edge_strength * (corrected - fused))[0]
         evidence = np.r_[meta_features[winner, list(HAND_EVIDENCE_COLUMNS)], meta_score[winner]]
         return box, evidence
+
+
+class GesturePipeline(TrackADetector):
+    """Keep the fitted detector and classifier in memory across frames."""
+
+    def __init__(self, artifacts: Path, *, track_b_model: Path | None = None,
+                 track_b_features=pixel_hog64_features):
+        super().__init__(artifacts)
+        self.classifier = joblib.load(track_b_model if track_b_model is not None else artifacts / TRACK_B_MODEL)
+        self.track_b_features = track_b_features
 
     def predict(self, photo: Image.Image, *, camera: bool = False) -> dict:
         started = perf_counter()

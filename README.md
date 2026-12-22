@@ -1519,3 +1519,21 @@ Train a separate Track B model for the Kaggle input format. Use the 65,656 annot
 | Same 2,000-photo crop-diagnostic subset | 93.30% | **96.55%** | 0.9324 | **0.9649** |
 
 On the full split, training with the course recipe fixed 638 errors and introduced 125, for 513 additional correct predictions. The paired 95% accuracy interval by user was +2.68 to +3.41 percentage points. The checkpoint also produced allowed labels on four supplied Kaggle-format PNGs. These measured scores use local annotations.
+
+## Kaggle prediction packages
+
+With the fitted checkpoints and competition data on disk, use Python 3.14 and the pinned dependencies in `requirements.txt`. Build both evaluator ZIPs with:
+
+```sh
+uv run --locked python package_submissions.py
+```
+
+Each ZIP has its own `predict.py`, requirements, source, and Track A or Track B model files. Extract it into a separate directory, install the requirements, and point the predictor at that track's dataset directory containing `test/` and `sample_submission.csv`.
+
+```sh
+python -m pip install -r requirements.txt
+python predict.py --data-dir /path/to/track_data --limit 3 --output smoke.csv
+python predict.py --data-dir /path/to/track_data --output submissions.csv
+```
+
+Track A runs the full fourth-pass hand detector and writes `id,x,y,w,h` in normalized coordinates. Track B classifies the provided crops with the course-trained model and writes `id,label`. Run each archive with its own dataset. The predictor checks the template IDs, box bounds, and label vocabulary, and resumes interrupted batches for the same inputs and output path. Increase `--workers` to parallelize inference when memory allows.
