@@ -1121,6 +1121,16 @@ The fourth pass fit on 2,801 qualifying winners from 3,000 photos and 2,677 peop
 
 The paired mean-IoU gain was +0.0144, with a 95% bootstrap interval by user of +0.0117 to +0.0172. At IoU ≥ 0.75, the fourth pass moved 176 photos above the threshold and 78 below it. The notebook's IoU function reproduced every saved test score.
 
+#### Experiment 10 — Rerank distinct candidates after the fourth pass
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_fourth_pass_rerank
+```
+
+On the same 1,000 tuning photos, rank the fixed candidate shortlist as in Experiment 7 and retain one candidate per detector window. Apply the same fusion rule and fourth pass to the first 20. Measure the best available IoU among the first 5 and 20, starting with the saved Experiment 9 winner. Keep the detector, proposal budget, and fusion voters fixed.
+
+If the best available top-five mean IoU exceeds the existing winner by at least 0.01, train an XGBoost regressor on the first five candidates generated for the same 3,000 people-held-out training photos as Experiment 9. Generate the fourth-pass outputs with models refit outside each training person's fold. Use fresh crop features, predicted edge movements, and the frozen meta-ranker signals to estimate final IoU. Select the score weight by mean IoU on the same 1,000 tuning photos. If zero weight wins, report the strongest nonzero setting on test as a diagnostic. Results are in `artifacts/track_a_fourth_pass_rerank/`.
+
 ## Track B baseline
 
 ### 1. Prepare the data

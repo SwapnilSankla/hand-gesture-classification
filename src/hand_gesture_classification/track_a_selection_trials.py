@@ -50,9 +50,9 @@ def read_cached_photos(files):
     return np.split(read_arrays(files, "candidates"), counts.cumsum()[:-1])
 
 
-def distinct_seed_voters(seeds, order):
+def distinct_seed_voters(seeds, order, limit=5):
     _, first = np.unique(seeds[order], return_index=True)
-    return order[np.sort(first)[:5]]
+    return order[np.sort(first)[:limit]]
 
 
 def photo_support(boxes, seeds, order):

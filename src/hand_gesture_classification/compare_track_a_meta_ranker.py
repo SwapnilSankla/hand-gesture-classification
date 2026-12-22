@@ -159,6 +159,25 @@ def fit_meta_ranker(root, files, workers):
     return model, ious
 
 
+def candidate_scores(photo, settings, colour, selectors, blend, vote_weight, verifier_weight,
+                     verifier, meta_ranker, detectors, refiner):
+    prepared = proposal_features(photo, *detectors, settings, colour, refiner, direct_channel_map=FineChannelMap)
+    if prepared is None:
+        return None
+    _, refined, raw, crops, vectors, seeds, hog_count = prepared
+    classifier, scorer, foreground = selectors
+    cue = proposal_foreground(photo, refined, foreground)
+    verify = np.clip(verifier.predict(crop_features(photo.convert("RGB"), refined)), 0, 1)
+    binary = classifier.predict_proba(raw)[:, 1]
+    context = np.clip(scorer.predict(crops), 0, 1)
+    meta_x, combined, support, voters = build_meta_features(
+        refined, vectors, seeds, hog_count, binary, context, cue, verify, *blend, vote_weight, verifier_weight,
+    )
+    return refined, seeds, hog_count, meta_x, combined + vote_weight * support, voters, np.clip(
+        meta_ranker.predict(meta_x), 0, 1,
+    )
+
+
 def score_batch(photos, settings, colour, selectors, blend, fusion, vote_weight, verifier_weight, verifier, meta_ranker,
                 detectors, refiners, folds, weights, _start, rows, *, fusion_grid=None):
     if fusion_grid is not None and len(weights) != 1:
@@ -169,28 +188,16 @@ def score_batch(photos, settings, colour, selectors, blend, fusion, vote_weight,
     ranks = np.zeros((len(rows), columns), dtype=np.int16)
     counts = np.zeros((len(rows), 2), dtype=np.int16)
     coverage = np.zeros((len(rows), len(TOP_K)))
-    classifier, scorer, foreground = selectors
-    crop_weight, foreground_weight = blend
     for i, row in enumerate(rows):
         fold = folds[row.user_id] if folds is not None else 0
         with Image.open(image_path(photos, row)) as photo:
-            prepared = proposal_features(
-                photo, *detectors[fold], settings, colour, refiners[fold], direct_channel_map=FineChannelMap,
+            selection = candidate_scores(
+                photo, settings, colour, selectors, blend, vote_weight, verifier_weight,
+                verifier, meta_ranker, detectors[fold], refiners[fold],
             )
-            if prepared is None:
-                continue
-            _, refined, raw, crops, vectors, seeds, hog_count = prepared
-            cue = proposal_foreground(photo, refined, foreground)
-            verify = np.clip(verifier.predict(crop_features(photo.convert("RGB"), refined)), 0, 1)
-        binary = classifier.predict_proba(raw)[:, 1]
-        context = np.clip(scorer.predict(crops), 0, 1)
-        meta_x, combined, support, u_voters = build_meta_features(
-            refined, vectors, seeds, hog_count, binary, context, cue, verify,
-            crop_weight, foreground_weight, vote_weight, verifier_weight,
-        )
-        base_unified = combined + vote_weight * support
-        meta_pred = np.clip(meta_ranker.predict(meta_x), 0, 1)
-
+        if selection is None:
+            continue
+        refined, seeds, hog_count, _, base_unified, u_voters, meta_pred = selection
         order = np.argsort(-base_unified, kind="stable")
         positions = np.argsort(order) + 1
         truth = truth_corners(np.asarray(row.box))

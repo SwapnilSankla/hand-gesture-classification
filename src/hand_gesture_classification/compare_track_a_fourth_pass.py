@@ -57,17 +57,22 @@ def filtered_cache(output, source, fields, allowed):
     return files
 
 
+def features_for_boxes(photo, boxes, colour):
+    pad = (boxes[:, 2:] - boxes[:, :2]) * 0.25
+    context = np.clip(boxes + np.column_stack((-pad, pad)), 0, 1)
+    gray = photo.convert("L")
+    cues = candidate_colour_cues(photo, np.concatenate((boxes, context)), colour)
+    tight_hog = np.asarray([crop_hog(gray, box) for box in boxes])
+    context_hog = np.asarray([crop_hog(gray, box) for box in context])
+    return np.column_stack((tight_hog, context_hog, boxes, cues[:len(boxes)], cues[len(boxes):])).astype(np.float32)
+
+
 def fresh_features(photos, rows, boxes, colour):
     features = np.zeros((len(rows), WIDTH), dtype=np.float32)
     valid = (boxes[:, 2:] > boxes[:, :2]).all(axis=1)
     for index in np.flatnonzero(valid):
-        box = boxes[index]
-        pad = (box[2:] - box[:2]) * 0.25
-        context = np.clip(box + np.r_[-pad, pad], 0, 1)
         with Image.open(image_path(photos, rows[index])) as photo:
-            gray = photo.convert("L")
-            cues = candidate_colour_cues(photo, np.stack((box, context)), colour)
-            features[index] = np.r_[crop_hog(gray, box), crop_hog(gray, context), box, cues.ravel()]
+            features[index] = features_for_boxes(photo, boxes[index:index + 1], colour)[0]
     return features
 
 
