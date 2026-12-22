@@ -1432,7 +1432,7 @@ Use the same 10,000 training photos and three person-grouped folds as the Track 
 
 Compare the current 2,548 features with two alternatives. Append 144 gradient correlation features to measure the distance between opposite edges across six widths and three inclinations, or compute HOG on a 96 × 96 crop to preserve finer local orientations. Save per-photo predictions, mean fold metrics, and counts for `one` versus `two_up` and `peace` versus `two_up` in `artifacts/track_b_finger_features/`.
 
-The original checkpoint's annotated-test errors included 43 `one` crops predicted as `two_up`, 53 in the reverse direction, 37 `peace` crops predicted as `two_up`, and 26 in the reverse direction. In a 20-crop review, touching or overlapping fingers made some `two_up` examples look like `one`. Separation and tilt varied among the `peace` and `two_up` examples.
+The mixed-crop checkpoint's annotated-test errors included 43 `one` crops predicted as `two_up`, 53 in the reverse direction, 37 `peace` crops predicted as `two_up`, and 26 in the reverse direction. In a 20-crop review, touching or overlapping fingers made some `two_up` examples look like `one`. Separation and tilt varied among the `peace` and `two_up` examples.
 
 | Features on the same three folds | Mean accuracy | Mean macro-F1 | `one` ↔ `two_up` | `peace` ↔ `two_up` |
 | --- | ---: | ---: | ---: | ---: |
@@ -1449,3 +1449,10 @@ uv run --locked python -m hand_gesture_classification.compare_track_b_detector_c
 ```
 
 Add the 144 edge-spacing features to the mixed-crop model with the same 65,656 annotated crops, 3,651 person-held-out detector crops, weights, and SVM settings. Load the mixed model's saved per-photo predictions as the paired reference and verify their photo identities and metrics. Score the new model on the original 16,844 annotated crops and the same 2,000 detected crops. Outputs are under `artifacts/track_b_detector_crops_spacing/`.
+
+| Test crops | Photos | Current accuracy | With spacing | Current macro-F1 | With spacing |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Annotated Track B test split | 16,844 | 96.82% | **97.25%** | 0.9679 | **0.9721** |
+| Fixed Track A detected test crops | 2,000 | 78.65% | **79.10%** | 0.7860 | **0.7905** |
+
+The annotated split gained 71 correct predictions, with a paired 95% bootstrap interval by user of +0.24 to +0.61 percentage points. The `one` ↔ `two_up` confusion fell from 96 to 77 and `peace` ↔ `two_up` fell from 63 to 48. The detected split gained nine correct predictions, with an interval of −0.22 to +1.12 percentage points.
