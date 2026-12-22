@@ -55,7 +55,7 @@ def accept_camera_candidate(evidence):
 class GesturePipeline:
     """Keep the fitted models in memory across frames."""
 
-    def __init__(self, artifacts: Path):
+    def __init__(self, artifacts: Path, *, track_b_model: Path | None = None):
         combined = artifacts / "track_a_fine_combined"
         coarse = artifacts / "track_a_full_combined"
         meta = artifacts / "track_a_meta_ranker_25k"
@@ -86,7 +86,7 @@ class GesturePipeline:
             joblib.load(artifacts / "track_a_hand_appearance_25k/verifier.joblib"),
             joblib.load(meta / "meta_ranker.joblib"),
         )
-        self.classifier = joblib.load(artifacts / TRACK_B_MODEL)
+        self.classifier = joblib.load(track_b_model if track_b_model is not None else artifacts / TRACK_B_MODEL)
 
     def camera_candidate(self, photo: Image.Image):
         scan = photo.copy()

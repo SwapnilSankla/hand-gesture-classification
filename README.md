@@ -11,7 +11,7 @@ uv run --locked python -m hand_gesture_classification.live_demo
 
 Open [Gesture Lab](http://127.0.0.1:8000), then use **Start camera** or **Upload image**. The camera preview plays continuously. Inference processes one frame at a time. The prediction panel draws the hand box on the analyzed frame beside the live preview. An uploaded photo shows its own box. It shows separate timings for detection and classification. Frames stay on the local machine. Use `--port` to change the port or `--artifacts` to point to another copy of the saved checkpoints.
 
-The recognition path uses the Experiment 9 detector and its fourth refinement pass, crops the resulting hand box, and runs the final Track B pixels + HOG RBF SVM. The models expect one visible hand. In camera mode, a hand-presence check runs before gesture classification. A rejected frame shows **No confident hand detected**, with no gesture label or hand box. Uploaded photos retain the full experimental pipeline. Camera mode scans a smaller frame with a reduced candidate budget and classifies the resulting crop from the original camera frame. Uploaded photos use the full detector. On 80 held-out photos resized to webcam dimensions, median inference dropped from 794 ms to 410 ms, and 90th-percentile latency dropped from 906 ms to 482 ms. On this subset, gesture accuracy was 72.50% in both modes and mean box IoU was 0.7216 with the full detector and 0.6772 in camera mode.
+The recognition path uses the Experiment 9 detector and its fourth refinement pass, crops the resulting hand box, and runs the Track B pixels + HOG RBF SVM trained on annotated and detector-generated crops. Use `--classifier baseline` to compare with the original annotated-only SVM while using the same detector and camera rejection threshold. The models expect one visible hand. In camera mode, a hand-presence check runs before gesture classification. A rejected frame shows **No confident hand detected**, with no gesture label or hand box. Uploaded photos retain the full experimental pipeline. Camera mode scans a smaller frame with a reduced candidate budget and classifies the resulting crop from the original camera frame. Uploaded photos use the full detector. On 80 held-out photos resized to webcam dimensions, median inference dropped from 794 ms to 410 ms, and 90th-percentile latency dropped from 906 ms to 482 ms. On this subset, gesture accuracy was 72.50% in both modes and mean box IoU was 0.7216 with the full detector and 0.6772 in camera mode.
 
 ### Camera hand rejection
 
@@ -29,7 +29,7 @@ The calibration command writes `artifacts/camera_hand_gate/{gate,metrics}.json`.
 uv run --locked python -m hand_gesture_classification.evaluate_pipeline
 ```
 
-The evaluation uses the same 2,000 held-out photos as Experiment 9 and its saved detected boxes. Both arms run the same Track B classifier and differ only in crop coordinates.
+The evaluation uses the same 2,000 held-out photos as Experiment 9 and its saved detected boxes. Both arms run the original annotated-only Track B classifier and differ only in crop coordinates.
 
 | Input to Track B | Gesture accuracy | Macro-F1 |
 | --- | ---: | ---: |

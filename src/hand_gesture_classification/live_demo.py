@@ -13,8 +13,10 @@ from threading import Lock
 from PIL import Image
 from threadpoolctl import threadpool_limits
 
-from .pipeline import GesturePipeline
+from .pipeline import GesturePipeline, TRACK_B_MODEL
 
+
+TRACK_B_MODELS = {"baseline": TRACK_B_MODEL, "mixed": "track_b_detector_crops/model.joblib"}
 
 MAX_BYTES = 8 * 1024 * 1024
 MAX_PIXELS = 4_000_000
@@ -101,16 +103,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, default=Path("artifacts"))
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--classifier", choices=TRACK_B_MODELS, default="mixed",
+                        help="Which Track B classifier to use. The default is mixed-crop training.")
     parser.add_argument("--threads", type=int, default=2)
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("--port must be from 0 to 65535")
     if args.threads < 1:
         parser.error("--threads must be positive")
-    print("Loading the saved detector and gesture classifier…", flush=True)
+    track_b_model = args.artifacts / TRACK_B_MODELS[args.classifier]
+    print(f"Loading Track A and the {args.classifier} Track B classifier ({track_b_model})…", flush=True)
     with threadpool_limits(limits=args.threads):
         try:
-            pipeline = GesturePipeline(args.artifacts)
+            pipeline = GesturePipeline(args.artifacts, track_b_model=track_b_model)
         except FileNotFoundError as error:
             parser.exit(1, f"Missing model artifact: {error.filename or error}\n")
         try:
