@@ -1402,3 +1402,13 @@ uv run --locked python -m hand_gesture_classification.train_track_b \
 | 512 (PCA) | 0.9676 | 96.80% | 16,305 | 4.80 ms | 104 MiB |
 
 Both models used the same 65,656 training photos and 16,844 local test photos. The 512-component model retains 94.56% of the full training split's standardized feature variance. Prediction time includes the scaler and PCA where applicable, with image preprocessing and feature extraction measured separately.
+
+### Train Track B on annotated and detector-generated crops
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_b_detector_crops
+```
+
+Keep the 2,548 input features and RBF SVM settings (`C=4`, `gamma="scale"`). Use all 65,656 annotated Track B training crops. Reuse Experiment 10's person-held-out Track A boxes on 3,000 training photos. Select up to two crops per photo with IoU ≥ 0.50, skipping a second box if its overlap with the first exceeds 0.85. The detected crops from one photo share a total sample weight of one, equal to the weight of its annotated crop.
+
+Compare both classifiers on the 16,844 annotated crops from the original Track B test split and the same 2,000 detected crops from Experiment 9. Track A supplies the same saved boxes to both models. Feature caches, the fitted SVM, metrics, and paired predictions are stored under `artifacts/track_b_detector_crops/`.
