@@ -1129,7 +1129,22 @@ uv run --locked python -m hand_gesture_classification.compare_track_a_fourth_pas
 
 On the same 1,000 tuning photos, rank the fixed candidate shortlist as in Experiment 7 and retain one candidate per detector window. Apply the same fusion rule and fourth pass to the first 20. Measure the best available IoU among the first 5 and 20, starting with the saved Experiment 9 winner. Keep the detector, proposal budget, and fusion voters fixed.
 
-If the best available top-five mean IoU exceeds the existing winner by at least 0.01, train an XGBoost regressor on the first five candidates generated for the same 3,000 people-held-out training photos as Experiment 9. Generate the fourth-pass outputs with models refit outside each training person's fold. Use fresh crop features, predicted edge movements, and the frozen meta-ranker signals to estimate final IoU. Select the score weight by mean IoU on the same 1,000 tuning photos. If zero weight wins, report the strongest nonzero setting on test as a diagnostic. Results are in `artifacts/track_a_fourth_pass_rerank/`.
+If the best available top-five mean IoU exceeds the existing winner by at least 0.01, train an XGBoost regressor on the first five candidates generated for the same 3,000 person-held-out training photos as Experiment 9. Generate the fourth-pass outputs with models refit outside each training person's fold. Use fresh crop features, predicted edge movements, and the frozen meta-ranker signals to estimate final IoU. Select the score weight by mean IoU on the same 1,000 tuning photos. If zero weight wins, report the strongest nonzero setting on test as a diagnostic. Results are in `artifacts/track_a_fourth_pass_rerank/`.
+
+| Distinct candidates on the same 1,000 tuning photos | Best available mean IoU | Photos with a candidate at IoU ≥ 0.50 | Photos with a candidate at IoU ≥ 0.75 |
+| ---: | ---: | ---: | ---: |
+| 1 | 0.7193 | 87.80% | 60.10% |
+| 5 | 0.7617 | 91.30% | 69.30% |
+| 20 | 0.8085 | 95.70% | 76.50% |
+
+The scorer trained on 15,000 candidates from 2,677 people. Tuning selected a weight of 2 and moved the mean IoU from 0.7193 to 0.7201.
+
+| Pipeline on the same 2,000 test photos | Mean IoU | IoU ≥ 0.50 | IoU ≥ 0.75 |
+| --- | ---: | ---: | ---: |
+| Experiment 9 fourth-pass winner | **0.7210** | **88.90% (1,778/2,000)** | **59.55% (1,191/2,000)** |
+| Rerank the top five after the fourth pass | 0.7206 | 88.75% (1,775/2,000) | 59.50% (1,190/2,000) |
+
+The reranker changed the winning candidate on 88 test photos. The paired mean-IoU change was −0.0004, with a 95% bootstrap interval by user of −0.0014 to +0.0007. The notebook's IoU function reproduced both sets of test scores. Experiment 9 remains the reference.
 
 ## Track B baseline
 
