@@ -19,6 +19,7 @@ from .compare_track_a_boosted_rerank import load_detector
 from .compare_track_a_direct_rectangles import refinement_paths
 from .compare_track_a_edge_refinement import EDGES, apply_edge_pass, digest, fit_edge_models, truth_corners
 from .compare_track_a_final_crop_blend import load_edges
+from .compare_track_a_fifth_pass import PROFILE_WIDTH, edge_profiles
 from .compare_track_a_fourth_pass import TRAIN_PHOTOS, WIDTH, features_for_boxes
 from .compare_track_a_full_combined import training_plan
 from .compare_track_a_meta_ranker import candidate_scores
@@ -37,14 +38,16 @@ TOP_K = (1, 5, 20)
 WEIGHTS = (0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0)
 MIN_HEADROOM = 0.01
 FEATURE_WIDTH = WIDTH + 24 + 4 + 3
+FIFTH_FEATURE_WIDTH = PROFILE_WIDTH + 2 * 24 + 4 + 4
 
 
 def candidate_batch(photos, settings, colour, selection, fusion, meta_weight, detectors, refiners,
-                    edge_models, edge_strength, folds, depth, _start, rows):
+                    edge_models, edge_strength, folds, depth, _start, rows, *, fifth=None):
+    limit, width = (min(depth, 5), FEATURE_WIDTH) if fifth is None else (depth, FIFTH_FEATURE_WIDTH)
     overlap = np.full((len(rows), depth), -1.0)
-    features = np.zeros((len(rows), min(depth, 5), FEATURE_WIDTH), dtype=np.float32)
-    boxes = np.zeros((len(rows), min(depth, 5), 4))
-    baseline = np.zeros((len(rows), min(depth, 5)))
+    features = np.zeros((len(rows), limit, width), dtype=np.float32)
+    boxes = np.zeros((len(rows), limit, 4))
+    baseline = np.zeros((len(rows), limit))
     counts = np.zeros((len(rows), 2), dtype=np.int16)
     for i, row in enumerate(rows):
         fold = folds[row.user_id] if folds is not None else 0
@@ -59,12 +62,24 @@ def candidate_batch(photos, settings, colour, selection, fusion, meta_weight, de
             fused = np.vstack([fuse_candidate(refined, seeds, voters, winner, (fusion,))[0] for winner in candidates])
             corrected = apply_edge_pass(fused, features_for_boxes(photo, fused, colour), edge_models[fold])
             corrected = fused + edge_strength * (corrected - fused)
-            keep = candidates[:5]
+            keep = candidates[:limit]
             end = len(keep)
-            features[i, :end] = np.column_stack((
-                features_for_boxes(photo, corrected[:end], colour), meta_x[keep], corrected[:end] - fused[:end],
-                meta_pred[keep], scores[keep] - scores[keep[0]], np.arange(end),
-            ))
+            if fifth is None:
+                features[i, :end] = np.column_stack((
+                    features_for_boxes(photo, corrected[:end], colour), meta_x[keep], corrected[:end] - fused[:end],
+                    meta_pred[keep], scores[keep] - scores[keep[0]], np.arange(end),
+                ))
+            else:
+                models, strength = fifth
+                profiles = edge_profiles(photo, corrected, colour)
+                after = apply_edge_pass(corrected, profiles, models[fold])
+                after = corrected + strength * (after - corrected)
+                winner = np.broadcast_to(meta_x[keep[0]], (end, meta_x.shape[1]))
+                features[i, :end] = np.column_stack((
+                    profiles, meta_x[keep], winner, after - corrected, meta_pred[keep],
+                    scores[keep] - scores[keep[0]], np.arange(end), ious_for_boxes(after, after[0]),
+                ))
+                corrected = after
         counts[i] = hog_count, len(refined) - hog_count
         overlap[i, :len(corrected)] = ious_for_boxes(corrected, truth_corners(np.asarray(row.box)))
         boxes[i, :end] = corrected[:end]
@@ -187,9 +202,15 @@ def run(args):
                combined / "tuning_metrics.json", *support,
                *(path for pair in (*detector_folds, *selector_paths) for path in pair),
                *(path / f"{edge}.joblib" for path in (*second, *third, *edges, fourth / "edge_models") for edge in EDGES)]
+    fifth = art / "track_a_fifth_pass"
+    if args.fifth_pass:
+        sources.extend((fifth / "run.json", fifth / "tuning_metrics.json", fifth / "predictions.csv"))
+        sources.extend(fifth / "edge_models" / f"{edge}.joblib" for edge in EDGES)
     manifest = root / "run.json"
     config = {"schema": 1, "depths": list(TOP_K), "weights": list(WEIGHTS), "minimum_headroom": MIN_HEADROOM,
               "source_sha256": [digest(path) for path in sources]}
+    if args.fifth_pass:
+        config |= {"refinement_pass": 5, "minimum_headroom": MIN_HEADROOM}
     if manifest.exists() and json.loads(manifest.read_text()) != config:
         raise ValueError("Existing proposal caches use different inputs.")
     save_json(manifest, config)
@@ -205,11 +226,28 @@ def run(args):
     extra = (blend, fusion_info["geometric_vote_weight"], meta_config["verifier_weight"],
              joblib.load(verifier), joblib.load(meta / "meta_ranker.joblib"))
 
-    def cache(split, rows, selector, detectors, refiners, model_edges, fold_by_user, depth):
+    def cache(split, rows, selector, detectors, refiners, model_edges, fold_by_user, depth, *, fifth=None):
         return feature_shards(root, split, rows, args.workers, partial(
             candidate_batch, photos, settings, colour, (selector, *extra), fusion, meta_weight,
-            detectors, refiners, model_edges, edge_strength, fold_by_user, depth,
+            detectors, refiners, model_edges, edge_strength, fold_by_user, depth, fifth=fifth,
         ))
+
+    verifier_rows = Random(SEED).sample(clean, meta_config["verifier_photos"])
+    verifier_ids = {row.image_id for row in verifier_rows}
+    meta_rows = Random(SEED + 1).sample([row for row in clean if row.image_id not in verifier_ids],
+                                      meta_config["training_photos"])
+    seen = {row.user_id for row in verifier_rows + meta_rows}
+    training = Random(SEED + 2).sample([row for row in clean if row.user_id not in seen], TRAIN_PHOTOS)
+    id_hash = hashlib.sha256("\n".join(row.image_id for row in training).encode()).hexdigest()
+    if id_hash != old_config["training_ids"]:
+        raise ValueError("The reconstructed refiner training set does not match the saved examples.")
+    if args.fifth_pass:
+        from .compare_track_a_fifth_pass_rerank import run_fifth
+
+        run_fifth(args, root, fourth, fifth, training, tuning, test, folds, cache, selectors,
+                  detector_folds, refiner_folds, tuple(map(load_detector, final_detector)),
+                  (full["refiners"], tuple(map(load_edges, edges))), fourth_edges)
+        return
 
     tuning_data = lists(cache("tuning", tuning, selectors[0], detector_folds, refiner_folds, (fourth_edges,) * 3, folds, 20))
     original = sorted((fourth / "tuning").glob("*.npz"))
@@ -222,15 +260,6 @@ def run(args):
     if coverage["5"]["best_mean_iou"] - coverage["1"]["best_mean_iou"] < MIN_HEADROOM:
         return
 
-    verifier_rows = Random(SEED).sample(clean, meta_config["verifier_photos"])
-    verifier_ids = {row.image_id for row in verifier_rows}
-    meta_rows = Random(SEED + 1).sample([row for row in clean if row.image_id not in verifier_ids],
-                                      meta_config["training_photos"])
-    seen = {row.user_id for row in verifier_rows + meta_rows}
-    training = Random(SEED + 2).sample([row for row in clean if row.user_id not in seen], TRAIN_PHOTOS)
-    id_hash = hashlib.sha256("\n".join(row.image_id for row in training).encode()).hexdigest()
-    if id_hash != old_config["training_ids"]:
-        raise ValueError("The reconstructed refiner training set does not match the saved examples.")
     fold_edges = held_out_edges(root, fourth, training, folds, args.workers)
     files = cache("training", training, selectors[2], detector_folds, refiner_folds, fold_edges, folds, 5)
     scorer, training_candidates = fit_scorer(root, files, args.workers)
@@ -268,11 +297,12 @@ def main():
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--fifth-pass", action="store_true", help="Measure and rerank fifth-pass candidates.")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
     if args.output_dir is None:
-        args.output_dir = args.artifacts / "track_a_fourth_pass_rerank"
+        args.output_dir = args.artifacts / ("track_a_fifth_pass_rerank" if args.fifth_pass else "track_a_fourth_pass_rerank")
     args.output_dir.mkdir(parents=True, exist_ok=True)
     with (args.output_dir / "run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

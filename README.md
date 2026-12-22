@@ -1203,6 +1203,16 @@ The regressors fit 2,804 qualifying cross-fitted winners. Tuning selected a corr
 
 The mean IoU gain was +0.0219, with a paired 95% bootstrap interval by user of +0.0199 to +0.0238. At IoU ≥ 0.75, 162 photos crossed the threshold and 39 dropped below it. The notebook's IoU function reproduced both sets of scores.
 
+#### Experiment 12 — Rerank the top 20 after the fifth pass
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_a_fourth_pass_rerank --fifth-pass
+```
+
+Replay the fixed detector and fusion. Apply the fourth and fifth passes to candidates from up to 20 distinct detector windows. Measure the best mean IoU achievable among the first 5 and 20 on the same 1,000 tuning photos. The current winner is the first candidate and is checked against the saved fifth-pass output.
+
+If the top 20 provide at least 0.01 mean IoU of headroom, train on the same 3,000 person-held-out photos with both refiners cross-fitted by person. Predict each alternative's final IoU gain over the current winner using edge profiles, correction offsets, and ranking signals. Give every photo equal training weight. Tune the minimum predicted gain for switching, including disabled switches. If tuning selects disabled, score the best enabled setting as a diagnostic. Outputs are in `artifacts/track_a_fifth_pass_rerank/`.
+
 ## Track B baseline
 
 ### 1. Prepare the data

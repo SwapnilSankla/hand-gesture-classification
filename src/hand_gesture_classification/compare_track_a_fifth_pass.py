@@ -39,8 +39,16 @@ def sample_grid(values, y, x):
 
 
 def edge_features(photo, box, colour):
+    return edge_profiles(photo, box[None], colour)[0]
+
+
+def edge_profiles(photo, boxes, colour):
     chroma = np.asarray(photo.convert("YCbCr"), dtype=np.float32) / 255
     mask = segmented_mask(photo, colour).astype(np.float32)
+    return np.stack([profile_for_box(chroma, mask, box) for box in boxes])
+
+
+def profile_for_box(chroma, mask, box):
     left, top, right, bottom = box
     width, height = right - left, bottom - top
     # Sample from outside to inside on each side. Retain one aggregate over
