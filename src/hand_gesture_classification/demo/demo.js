@@ -88,11 +88,11 @@ async function analyze(image, width, height, limit, token, live = false) {
     } else {
       showPhoto(capture, prediction.box);
     }
-    label.textContent = prediction.gesture?.replaceAll('_', ' ') ?? 'No candidate';
+    label.textContent = prediction.gesture?.replaceAll('_', ' ') ?? 'No confident hand detected';
     for (const field of fields) {
       document.getElementById(field).textContent = `${prediction.timing_ms[field].toFixed(0)} ms`;
     }
-    message(prediction.gesture ? 'Keep one hand visible for the best match.' : 'Try a larger, clearer view of one hand.');
+    message(prediction.gesture ? 'Keep one hand visible for the best match.' : 'Show one hand clearly to the camera.');
   };
   const running = work();
   inFlight = running.catch(() => {});

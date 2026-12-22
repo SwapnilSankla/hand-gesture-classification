@@ -11,7 +11,17 @@ uv run --locked python -m hand_gesture_classification.live_demo
 
 Open [Gesture Lab](http://127.0.0.1:8000), then use **Start camera** or **Upload image**. The camera preview plays continuously. Inference processes one frame at a time. The prediction panel draws the hand box on the analyzed frame beside the live preview. An uploaded photo shows its own box. It shows separate timings for detection and classification. Frames stay on the local machine. Use `--port` to change the port or `--artifacts` to point to another copy of the saved checkpoints.
 
-The recognition path uses the Experiment 9 detector and its fourth refinement pass, crops the resulting hand box, and runs the final Track B pixels + HOG RBF SVM. The models expect one visible hand and have no calibrated rejection threshold for empty frames. Camera mode scans a smaller frame with a reduced candidate budget and classifies the resulting crop from the original camera frame. Uploaded photos use the full detector. On 80 held-out photos resized to webcam dimensions, median inference dropped from 794 ms to 410 ms, and 90th-percentile latency dropped from 906 ms to 482 ms. On this subset, gesture accuracy was 72.50% in both modes and mean box IoU was 0.7216 with the full detector and 0.6772 in camera mode.
+The recognition path uses the Experiment 9 detector and its fourth refinement pass, crops the resulting hand box, and runs the final Track B pixels + HOG RBF SVM. The models expect one visible hand. In camera mode, a hand-presence check runs before gesture classification. A rejected frame shows **No confident hand detected**, with no gesture label or hand box. Uploaded photos retain the full experimental pipeline. Camera mode scans a smaller frame with a reduced candidate budget and classifies the resulting crop from the original camera frame. Uploaded photos use the full detector. On 80 held-out photos resized to webcam dimensions, median inference dropped from 794 ms to 410 ms, and 90th-percentile latency dropped from 906 ms to 482 ms. On this subset, gesture accuracy was 72.50% in both modes and mean box IoU was 0.7216 with the full detector and 0.6772 in camera mode.
+
+### Camera hand rejection
+
+```sh
+uv run --locked python -m hand_gesture_classification.calibrate_hand_gate
+```
+
+The gate combines scores already computed for the winning camera candidate. Its negative examples are crops outside the annotated hand region and clearly mislocalized boxes on hand-present frames. It uses no Track B predictions. Calibration uses person-disjoint fitting and threshold groups. On 120 held-out photos and 120 background views from those photos, the gate rejected **117/120** background views and kept **84/100** hand boxes with IoU ≥ 0.50. It also rejected **10/11** boxes below 0.25 IoU on hand-present photos. These background views approximate webcam negatives. They do not measure rejection on arbitrary gestures or real no-hand video.
+
+The calibration command writes `artifacts/camera_hand_gate/{gate,metrics}.json`. The demo loads the selected gate shipped with the package.
 
 ### Paired pipeline evaluation
 

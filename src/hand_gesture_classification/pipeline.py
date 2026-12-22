@@ -1,12 +1,15 @@
 """Load the selected Track A and Track B models for single-image inference."""
 
 import json
+from functools import cache
+from importlib.resources import files
 from pathlib import Path
 from time import perf_counter
 
 import joblib
 import numpy as np
 from PIL import Image, ImageOps
+from scipy.special import expit
 
 from .classification import pixel_hog64_features
 from .compare_track_a_boosted_rerank import load_detector
@@ -23,6 +26,9 @@ from .track_a_selection_trials import distinct_seed_voters
 TRACK_B_MODEL = "track_b_full_c4_hog64/model.joblib"
 CAMERA_SCAN_SIDE = 480
 CAMERA_SHORTLIST_LIMIT = 16
+# Meta-ranker columns for the raw classifier, crop IoU, foreground, appearance,
+# neighborhood support, detector margin, and distinct-window agreement.
+HAND_EVIDENCE_COLUMNS = (0, 1, 2, 3, 5, 7, 17, 18)
 
 
 def crop_hand(photo, box):
@@ -33,6 +39,17 @@ def crop_hand(photo, box):
 
 def classify_crops(model, crops):
     return model.predict(np.stack([pixel_hog64_features(crop) for crop in crops]))
+
+
+@cache
+def camera_hand_gate():
+    config = json.loads(files("hand_gesture_classification").joinpath("camera_hand_gate.json").read_text())
+    return np.asarray(config["coefficients"]), config["intercept"], config["threshold"]
+
+
+def accept_camera_candidate(evidence):
+    coefficients, intercept, threshold = camera_hand_gate()
+    return expit(evidence @ coefficients + intercept) >= threshold
 
 
 class GesturePipeline:
@@ -71,7 +88,16 @@ class GesturePipeline:
         )
         self.classifier = joblib.load(artifacts / TRACK_B_MODEL)
 
+    def camera_candidate(self, photo: Image.Image):
+        scan = photo.copy()
+        scan.thumbnail((CAMERA_SCAN_SIDE, CAMERA_SCAN_SIDE), Image.Resampling.LANCZOS)
+        return self._detect_candidate(scan, shortlist_limit=CAMERA_SHORTLIST_LIMIT)
+
     def detect(self, photo: Image.Image, *, shortlist_limit: int | None = None):
+        candidate = self._detect_candidate(photo, shortlist_limit=shortlist_limit)
+        return None if candidate is None else candidate[0]
+
+    def _detect_candidate(self, photo: Image.Image, *, shortlist_limit: int | None = None):
         if min(photo.size) < 64:
             return None
         settings = self.settings if shortlist_limit is None else {**self.settings, "shortlist_limit": shortlist_limit}
@@ -80,20 +106,22 @@ class GesturePipeline:
         )
         if selection is None:
             return None
-        refined, seeds, _, _, base, _, meta_score = selection
+        refined, seeds, _, meta_features, base, _, meta_score = selection
         ranking = np.argsort(-(base + self.meta_weight * meta_score), kind="stable")
         voters = distinct_seed_voters(seeds, ranking)
-        fused = fuse_candidate(refined, seeds, voters, int(ranking[0]), (self.fusion,))
+        winner = int(ranking[0])
+        fused = fuse_candidate(refined, seeds, voters, winner, (self.fusion,))
         corrected = apply_edge_pass(fused, features_for_boxes(photo, fused, self.colour), self.fourth_edges)
-        return (fused + self.edge_strength * (corrected - fused))[0]
+        box = (fused + self.edge_strength * (corrected - fused))[0]
+        evidence = np.r_[meta_features[winner, list(HAND_EVIDENCE_COLUMNS)], meta_score[winner]]
+        return box, evidence
 
     def predict(self, photo: Image.Image, *, camera: bool = False) -> dict:
         started = perf_counter()
         photo = ImageOps.exif_transpose(photo).convert("RGB")
         if camera:
-            scan = photo.copy()
-            scan.thumbnail((CAMERA_SCAN_SIDE, CAMERA_SCAN_SIDE), Image.Resampling.LANCZOS)
-            box = self.detect(scan, shortlist_limit=CAMERA_SHORTLIST_LIMIT)
+            candidate = self.camera_candidate(photo)
+            box = candidate[0] if candidate is not None and accept_camera_candidate(candidate[1]) else None
         else:
             box = self.detect(photo)
         detected = perf_counter()
