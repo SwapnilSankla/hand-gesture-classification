@@ -1098,6 +1098,10 @@ uv run --locked python -m hand_gesture_classification.compare_track_a_meta_ranke
 
 Use the completed Experiment 7 checkpoints. Keep the 150-candidate budget, detector, refined boxes, meta-ranker winners, and distinct-window voters. Select the minimum overlap for fusion neighbors and the fraction of the move toward their weighted average on the same 1,000 tuning photos. Include the previous settings and a no-fusion comparison. Freeze the chosen settings for the 2,000-photo test. The runner checks the saved Experiment 7 boxes and writes paired predictions and metrics under `artifacts/track_a_meta_ranker_25k/fusion_tuning/`.
 
+The grid covered 37 settings. The existing threshold of 0.55 and movement fraction of 0.50 won at 0.7002 mean IoU on tuning. The strongest alternative scored 0.7000 with a threshold of 0.60 and the same movement fraction. Disabling fusion scored 0.6967.
+
+On the same 2,000 test photos, the replay reproduced all Experiment 7 boxes and stayed within the 150-candidate budget. The notebook's IoU reproduced **0.7066 mean IoU**, **87.85% (1,757/2,000) at IoU ≥ 0.50**, and **54.65% (1,093/2,000) at IoU ≥ 0.75**.
+
 ## Track B baseline
 
 ### 1. Prepare the data
