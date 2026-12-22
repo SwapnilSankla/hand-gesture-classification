@@ -1421,3 +1421,13 @@ The mixed model added 3,651 detector crops from 2,696 photos. Its full-data SVM 
 | Fixed Track A detected test crops | 2,000 | 76.95% | 78.65% | 0.7685 | 0.7860 |
 
 On the detected crops, the mixed model fixed 50 errors and introduced 16, a net gain of 34 correct gestures. The paired 95% bootstrap interval by user for the accuracy gain was +0.93 to +2.51 percentage points. The gain was largest for boxes with IoU from 0.50 to below 0.75, where accuracy rose from 66.78% to 70.02%. On the annotated test split, the +0.036-point change had an interval of −0.090 to +0.162 percentage points.
+
+### Measure finger spacing and finer orientation features
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_b_finger_features
+```
+
+Use the same 10,000 training photos and three person-grouped folds as the Track B tuning experiments. Refit the mixed-crop SVM recipe in each fold. All arms use the same annotated samples, qualifying detector crops from those same training photos, weights, and SVM settings. Score on annotated crops from the fold's held-out people.
+
+Compare the current 2,548 features with two alternatives. Append 144 gradient correlation features to measure the distance between opposite edges across six widths and three inclinations, or compute HOG on a 96 × 96 crop to preserve finer local orientations. Save per-photo predictions, mean fold metrics, and counts for `one` versus `two_up` and `peace` versus `two_up` in `artifacts/track_b_finger_features/`.
