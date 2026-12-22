@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 import logging
+from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -13,10 +14,16 @@ from threading import Lock
 from PIL import Image
 from threadpoolctl import threadpool_limits
 
+from .classification import pixel_hog64_features, pixel_hog64_spacing_features
 from .pipeline import GesturePipeline, TRACK_B_MODEL
 
 
-TRACK_B_MODELS = {"baseline": TRACK_B_MODEL, "mixed": "track_b_detector_crops/model.joblib"}
+TRACK_B_MODELS = {
+    "baseline": (TRACK_B_MODEL, pixel_hog64_features),
+    "mixed": ("track_b_detector_crops/model.joblib", pixel_hog64_features),
+    "spacing": ("track_b_detector_crops_spacing/model.joblib", pixel_hog64_spacing_features),
+    "spatial": ("track_b_detector_crops_spatial_spacing/model.joblib", partial(pixel_hog64_spacing_features, spatial=True)),
+}
 
 MAX_BYTES = 8 * 1024 * 1024
 MAX_PIXELS = 4_000_000
@@ -103,19 +110,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, default=Path("artifacts"))
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--classifier", choices=TRACK_B_MODELS, default="mixed",
-                        help="Which Track B classifier to use. The default is mixed-crop training.")
+    parser.add_argument("--classifier", choices=TRACK_B_MODELS, default="spatial",
+                        help="Which Track B classifier to use. The default uses position-specific spacing.")
     parser.add_argument("--threads", type=int, default=2)
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("--port must be from 0 to 65535")
     if args.threads < 1:
         parser.error("--threads must be positive")
-    track_b_model = args.artifacts / TRACK_B_MODELS[args.classifier]
+    checkpoint, extract = TRACK_B_MODELS[args.classifier]
+    track_b_model = args.artifacts / checkpoint
     print(f"Loading Track A and the {args.classifier} Track B classifier ({track_b_model})…", flush=True)
     with threadpool_limits(limits=args.threads):
         try:
-            pipeline = GesturePipeline(args.artifacts, track_b_model=track_b_model)
+            pipeline = GesturePipeline(args.artifacts, track_b_model=track_b_model, track_b_features=extract)
         except FileNotFoundError as error:
             parser.exit(1, f"Missing model artifact: {error.filename or error}\n")
         try:

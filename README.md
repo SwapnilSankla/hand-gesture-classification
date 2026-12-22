@@ -11,7 +11,7 @@ uv run --locked python -m hand_gesture_classification.live_demo
 
 Open [Gesture Lab](http://127.0.0.1:8000), then use **Start camera** or **Upload image**. The camera preview plays continuously. Inference processes one frame at a time. The prediction panel draws the hand box on the analyzed frame beside the live preview. An uploaded photo shows its own box. It shows separate timings for detection and classification. Frames stay on the local machine. Use `--port` to change the port or `--artifacts` to point to another copy of the saved checkpoints.
 
-The recognition path uses the Experiment 9 detector and its fourth refinement pass, crops the resulting hand box, and runs the Track B pixels + HOG RBF SVM trained on annotated and detector-generated crops. Use `--classifier baseline` to compare with the original annotated-only SVM while using the same detector and camera rejection threshold. The models expect one visible hand. In camera mode, a hand-presence check runs before gesture classification. A rejected frame shows **No confident hand detected**, with no gesture label or hand box. Uploaded photos retain the full experimental pipeline. Camera mode scans a smaller frame with a reduced candidate budget and classifies the resulting crop from the original camera frame. Uploaded photos use the full detector. On 80 held-out photos resized to webcam dimensions, median inference dropped from 794 ms to 410 ms, and 90th-percentile latency dropped from 906 ms to 482 ms. On this subset, gesture accuracy was 72.50% in both modes and mean box IoU was 0.7216 with the full detector and 0.6772 in camera mode.
+The recognition path uses the Experiment 9 detector and its fourth refinement pass, crops the resulting hand box, and runs the Track B RBF SVM with pixels, HOG, and position-specific finger spacing, trained on annotated and detector-generated crops. Use `--classifier spacing` to compare with the preceding finger-spacing SVM while using the same detector and camera rejection threshold. The models expect one visible hand. In camera mode, a hand-presence check runs before gesture classification. A rejected frame shows **No confident hand detected**, with no gesture label or hand box. Uploaded photos retain the full experimental pipeline. Camera mode scans a smaller frame with a reduced candidate budget and classifies the resulting crop from the original camera frame. Uploaded photos use the full detector. On 80 held-out photos resized to webcam dimensions, median inference dropped from 794 ms to 410 ms, and 90th-percentile latency dropped from 906 ms to 482 ms. On this subset, gesture accuracy was 72.50% in both modes and mean box IoU was 0.7216 with the full detector and 0.6772 in camera mode.
 
 ### Camera hand rejection
 
@@ -1496,3 +1496,11 @@ uv run --locked python -m hand_gesture_classification.compare_track_b_detector_c
 ```
 
 Refit the mixed-crop SVM on the same 65,656 annotated crops and 3,651 person-held-out detector crops, with the 432 position-specific features appended to the original spacing representation. Keep crop weights, `C=4`, and `gamma="scale"`. The comparison verifies the identities and metrics of the spacing model's saved predictions, then scores the new classifier on the same 16,844 annotated and 2,000 detected test crops. Outputs are under `artifacts/track_b_detector_crops_spatial_spacing/`.
+
+
+| Test crops | Photos | Current accuracy | Position-specific spacing | Current macro-F1 | Position-specific macro-F1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Annotated Track B test split | 16,844 | 97.25% | **97.44%** | 0.9721 | **0.9741** |
+| Fixed Track A detected test crops | 2,000 | 79.10% | **79.80%** | 0.7905 | **0.7980** |
+
+The annotated split gained 33 correct predictions. The paired 95% user-bootstrap interval was +0.05 to +0.34 percentage points. On annotated crops, `one` ↔ `two_up` dropped from 77 to 69 errors and `peace` ↔ `two_up` dropped from 48 to 40. The detected split gained 14 correct predictions, with an interval of +0.05 to +1.35 percentage points. Its corresponding pair counts were 19 to 19 and 9 to 10.

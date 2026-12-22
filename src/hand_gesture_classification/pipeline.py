@@ -37,8 +37,8 @@ def crop_hand(photo, box):
     return photo.crop(bounds).convert("RGB")
 
 
-def classify_crops(model, crops):
-    return model.predict(np.stack([pixel_hog64_features(crop) for crop in crops]))
+def classify_crops(model, crops, *, extract=pixel_hog64_features):
+    return model.predict(np.stack([extract(crop) for crop in crops]))
 
 
 @cache
@@ -55,7 +55,8 @@ def accept_camera_candidate(evidence):
 class GesturePipeline:
     """Keep the fitted models in memory across frames."""
 
-    def __init__(self, artifacts: Path, *, track_b_model: Path | None = None):
+    def __init__(self, artifacts: Path, *, track_b_model: Path | None = None,
+                 track_b_features=pixel_hog64_features):
         combined = artifacts / "track_a_fine_combined"
         coarse = artifacts / "track_a_full_combined"
         meta = artifacts / "track_a_meta_ranker_25k"
@@ -87,6 +88,7 @@ class GesturePipeline:
             joblib.load(meta / "meta_ranker.joblib"),
         )
         self.classifier = joblib.load(track_b_model if track_b_model is not None else artifacts / TRACK_B_MODEL)
+        self.track_b_features = track_b_features
 
     def camera_candidate(self, photo: Image.Image):
         scan = photo.copy()
@@ -125,7 +127,7 @@ class GesturePipeline:
         else:
             box = self.detect(photo)
         detected = perf_counter()
-        gesture = None if box is None else str(classify_crops(self.classifier, [crop_hand(photo, box)])[0])
+        gesture = None if box is None else str(classify_crops(self.classifier, [crop_hand(photo, box)], extract=self.track_b_features)[0])
         finished = perf_counter()
         return {
             "gesture": gesture, "box": None if box is None else box.tolist(),
