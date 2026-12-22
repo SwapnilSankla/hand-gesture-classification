@@ -1456,3 +1456,13 @@ Add the 144 edge-spacing features to the mixed-crop model with the same 65,656 a
 | Fixed Track A detected test crops | 2,000 | 78.65% | **79.10%** | 0.7860 | **0.7905** |
 
 The annotated split gained 71 correct predictions, with a paired 95% bootstrap interval by user of +0.24 to +0.61 percentage points. The `one` ↔ `two_up` confusion fell from 96 to 77 and `peace` ↔ `two_up` fell from 63 to 48. The detected split gained nine correct predictions, with an interval of −0.22 to +1.12 percentage points.
+
+### Evaluate a four-gesture specialist
+
+```sh
+uv run --locked python -m hand_gesture_classification.compare_track_b_specialist
+```
+
+Refit the current mixed-crop spacing model on the established 10,000-photo person-grouped folds. Fit a second SVM on `one`, `two_up`, `peace`, and `rock` using those same features and training people. Allow an override when the main classifier's two highest scores are both in that group and the specialist agrees with the runner-up. Learn the maximum score gap from a person-disjoint split within each fold. Include a threshold of zero, which disables overrides.
+
+If the nested fold comparison improves accuracy, fit the final specialist on the four gestures from the full training split. Lock the threshold using the inner splits and compare against the saved spacing model on both fixed test sets. Outputs are under `artifacts/track_b_specialist/`.
