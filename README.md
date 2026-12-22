@@ -1466,3 +1466,10 @@ uv run --locked python -m hand_gesture_classification.compare_track_b_specialist
 Refit the current mixed-crop spacing model on the established 10,000-photo person-grouped folds. Fit a second SVM on `one`, `two_up`, `peace`, and `rock` using those same features and training people. Allow an override when the main classifier's two highest scores are both in that group and the specialist agrees with the runner-up. Learn the maximum score gap from a person-disjoint split within each fold. Include a threshold of zero, which disables overrides.
 
 If the nested fold comparison improves accuracy, fit the final specialist on the four gestures from the full training split. Lock the threshold using the inner splits and compare against the saved spacing model on both fixed test sets. Outputs are under `artifacts/track_b_specialist/`.
+
+| Classifier on the same person-grouped folds | Mean accuracy | Mean macro-F1 | `one` ↔ `two_up` | `peace` ↔ `two_up` |
+| --- | ---: | ---: | ---: | ---: |
+| Spacing model | **94.26%** | **0.9427** | **97** | **39** |
+| Spacing model with specialist | 94.18% | 0.9419 | 99 | 40 |
+
+Two inner splits selected zero. The remaining fold selected a score gap of 1.10 and changed 17 predictions, ending with eight fewer correct. The pooled inner splits selected zero, so the experiment ended at the fold comparison. The spacing model's full test reference is 97.25% accuracy on annotated crops and 79.10% on detected crops.
