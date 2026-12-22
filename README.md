@@ -1512,3 +1512,10 @@ uv run --locked python -m hand_gesture_classification.train_track_b_course_crops
 ```
 
 Train a separate Track B model for the Kaggle input format. Use the 65,656 annotated training photos and turn each into a 64 × 64 RGB crop with the course's supplied `dataset/track_b_data/crop_recipe.py`. Keep the position-specific spacing features, scaler, and RBF SVM settings. The comparison feeds identically prepared crops from the 16,844 original person-held-out photos to both the current Gesture Lab classifier and the new course-crop model. It also reports the same 2,000-photo subset used to diagnose the crop mismatch. Model, feature checkpoints, paired predictions, and metrics are under `artifacts/track_b_course_crops/`.
+
+| Person-held-out test crops made with the course recipe | Gesture Lab accuracy | Course-trained accuracy | Gesture Lab macro-F1 | Course-trained macro-F1 |
+| --- | ---: | ---: | ---: | ---: |
+| All 16,844 Track B test photos | 94.06% | **97.11%** | 0.9403 | **0.9707** |
+| Same 2,000-photo crop-diagnostic subset | 93.30% | **96.55%** | 0.9324 | **0.9649** |
+
+On the full split, training with the course recipe fixed 638 errors and introduced 125, for 513 additional correct predictions. The paired 95% accuracy interval by user was +2.68 to +3.41 percentage points. The checkpoint also produced allowed labels on four supplied Kaggle-format PNGs. These measured scores use local annotations.
