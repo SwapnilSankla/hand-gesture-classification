@@ -10,7 +10,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
 from ..shared.data import read_annotations, split_by_person
-from ..shared.image_feature_extraction import extract_image_features
+from .features import extract_image_features
 from ..shared.runs import open_run
 from ..shared.utils import measure_time
 

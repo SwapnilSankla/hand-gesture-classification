@@ -16,7 +16,7 @@ from sklearn.dummy import DummyClassifier
 from hand_gesture_classification.kaggle_submission import export
 from hand_gesture_classification.pipeline import HandGesturePipeline
 from hand_gesture_classification.shared.data import HandAnnotation, normalized_box_to_pixels, split_by_person
-from hand_gesture_classification.shared.image_feature_extraction import pixel_hog64_features
+from hand_gesture_classification.track_b.features import gesture_features
 from hand_gesture_classification.shared.runs import open_run
 from hand_gesture_classification.track_a.geometry import box_to_xywh, clip_box
 from hand_gesture_classification.track_a.train_track_a import _evaluate_photo, _fold_mining_rows
@@ -123,7 +123,7 @@ class SubmissionTests(unittest.TestCase):
         (self.artifacts / "track_b").mkdir()
         joblib.dump({}, self.artifacts / "track_a/model.joblib")
         labels = DummyClassifier(strategy="constant", constant="one")
-        labels.fit(pixel_hog64_features(image)[None, :], ["one"])
+        labels.fit(gesture_features(image)[None, :], ["one"])
         joblib.dump(labels, self.artifacts / "track_b/model.joblib")
         self.output = self.root / "submission.csv"
 

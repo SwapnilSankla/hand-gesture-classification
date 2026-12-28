@@ -66,7 +66,7 @@ Full image → Track A → normalized hand box → crop from the input image
            → Track B → gesture label
 ```
 
-The two tracks train separately and meet at inference in [`HandGesturePipeline`](src/hand_gesture_classification/pipeline.py). Track B trains on annotated crops using grayscale pixels and HOG features, then fits a standard scaler and an RBF SVM. At inference it applies the same features to the crop supplied by Track A.
+The two tracks train separately and meet at inference in [`HandGesturePipeline`](src/hand_gesture_classification/pipeline.py). Track B trains a standard scaler and an RBF SVM on annotated crops. The feature vector combines 28 × 28 grayscale pixels, HOG on a 128 × 128 crop, and 432 features that measure opposite edges at different spacings, tilts, and positions. These signals help distinguish similar finger poses. At inference it applies the same features to the crop supplied by Track A. Use a Track B artifact trained with this feature recipe.
 
 1. The Python pipeline loads `track_a/model.joblib` and `track_b/model.joblib` once when it starts.
 2. Track A returns normalized `[left, top, right, bottom]` coordinates. The pipeline maps those coordinates to pixel bounds on the input image, crops the box, and calls [Track B inference](src/hand_gesture_classification/track_b/predict_track_b.py).
@@ -110,7 +110,7 @@ uv run --locked python package_submissions.py --track a
 | --- | --- |
 | Hand detection and training | `src/hand_gesture_classification/track_a/` |
 | Crop classification and training | `src/hand_gesture_classification/track_b/` |
-| Annotation loading, crop features and run checkpoints | `src/hand_gesture_classification/shared/` |
+| Annotation loading and run checkpoints | `src/hand_gesture_classification/shared/` |
 | Image-to-gesture inference | `src/hand_gesture_classification/pipeline.py` |
 | Local web demo | `src/hand_gesture_classification/live_demo.py` and `ui/` in the package |
 | Competition exports | `src/hand_gesture_classification/kaggle_submission.py` |

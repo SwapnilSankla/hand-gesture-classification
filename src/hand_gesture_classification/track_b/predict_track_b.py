@@ -3,9 +3,9 @@
 from PIL import Image
 from sklearn.pipeline import Pipeline
 
-from ..shared.image_feature_extraction import pixel_hog64_features
+from .features import gesture_features
 
 
 def predict_gesture(crop: Image.Image, model: Pipeline) -> str:
     """Return the fitted model's label for one hand crop."""
-    return str(model.predict(pixel_hog64_features(crop)[None, :])[0])
+    return str(model.predict(gesture_features(crop)[None, :])[0])
