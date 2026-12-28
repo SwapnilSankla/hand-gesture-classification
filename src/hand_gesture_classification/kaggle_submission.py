@@ -4,7 +4,6 @@ import argparse
 import csv
 import json
 from concurrent.futures import ThreadPoolExecutor
-from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -12,8 +11,9 @@ import joblib
 from PIL import Image, ImageOps
 from threadpoolctl import threadpool_limits
 
-from .shared.image_feature_extraction import pixel_hog64_features
+from .track_a.geometry import box_to_xywh
 from .track_a.predict_track_a import predict_hand
+from .track_b.predict_track_b import predict_gesture
 
 ARTIFACTS = {"a": Path("track_a/model.joblib"), "b": Path("track_b/model.joblib")}
 FIELDS = {"a": ("id", "x", "y", "w", "h"), "b": ("id", "label")}
@@ -43,7 +43,7 @@ def predict_row(track, model, entry):
     image_id, path = entry
     with Image.open(path) as photo:
         if track == "b":
-            label = str(model.predict(pixel_hog64_features(photo)[None, :])[0])
+            label = predict_gesture(photo, model)
             if label not in model.classes_:
                 raise ValueError(f"Invalid Track B label for {image_id}: {label}")
             return image_id, label
@@ -51,10 +51,7 @@ def predict_row(track, model, entry):
 
     if box is None:
         raise ValueError(f"Track A produced no candidate for {image_id}.")
-    left, top, right, bottom = map(float, box)
-    if not (all(map(isfinite, box)) and 0 <= left < right <= 1 and 0 <= top < bottom <= 1):
-        raise ValueError(f"Invalid normalized hand box for {image_id}: {box}")
-    return image_id, left, top, right - left, bottom - top
+    return image_id, *box_to_xywh(box)
 
 
 def export(track, data_dir, artifacts, output, *, limit=None, workers=1):

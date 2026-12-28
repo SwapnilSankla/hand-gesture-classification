@@ -5,13 +5,13 @@ from PIL import Image
 
 from .channel_map import ChannelMap
 from .detector import scan_rectangles
-from .geometry import NMS_IOU, TOP_K, ious_for_boxes, ranked_nms
+from .geometry import NMS_IOU, TOP_K, Box, clip_box, ious_for_boxes, ranked_nms
 from .ranker import ranking_features
 from .refiner import apply_refiner
 from .verifier import crop_appearance
 
 
-def predict_hand(image: Image.Image, model: dict) -> np.ndarray | None:
+def predict_hand(image: Image.Image, model: dict) -> Box | None:
     """Predict [left, top, right, bottom] in normalized [0, 1] coordinates."""
     rgb = image.convert("RGB")
     channels = ChannelMap(rgb)
@@ -33,4 +33,4 @@ def predict_hand(image: Image.Image, model: dict) -> np.ndarray | None:
     overlaps = ious_for_boxes(refined, refined[winner])
     neighbors = overlaps >= 0.80
     avg = np.average(refined[neighbors], axis=0, weights=overlaps[neighbors])
-    return refined[winner] + 0.25 * (avg - refined[winner])
+    return clip_box(refined[winner] + 0.25 * (avg - refined[winner]))

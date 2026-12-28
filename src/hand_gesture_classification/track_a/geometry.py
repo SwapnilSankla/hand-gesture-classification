@@ -20,6 +20,22 @@ TEMPLATES = tuple(
 )
 
 
+def clip_box(corners: np.ndarray) -> Box | None:
+    """Clip normalized corners to the image and reject empty or nonfinite boxes."""
+    if not np.isfinite(corners).all():
+        return None
+    left, top, right, bottom = map(float, np.clip(corners, 0, 1))
+    if left >= right or top >= bottom:
+        return None
+    return left, top, right, bottom
+
+
+def box_to_xywh(box: Box) -> Box:
+    """Convert normalized corners to the annotation and submission format."""
+    left, top, right, bottom = box
+    return left, top, right - left, bottom - top
+
+
 def truth_corners(box: np.ndarray) -> np.ndarray:
     """Convert normalized (x, y, w, h) box to (left, top, right, bottom) corners."""
     return np.array([box[0], box[1], box[0] + box[2], box[1] + box[3]], dtype=np.float64)

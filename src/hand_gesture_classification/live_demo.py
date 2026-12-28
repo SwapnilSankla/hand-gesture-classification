@@ -4,12 +4,10 @@ import argparse
 import io
 import json
 import logging
-from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
-from threading import Lock
 
 from PIL import Image
 from threadpoolctl import threadpool_limits
