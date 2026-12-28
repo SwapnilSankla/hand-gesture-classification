@@ -11,19 +11,19 @@ STRIP_FRACTION = 0.15
 
 def _edge_strip_features(channels: ChannelMap, boxes: np.ndarray, sizes: np.ndarray) -> np.ndarray:
     """Pool 1x1 channel averages just inside and just outside each of the 4 box edges."""
-    l, t, r, b = boxes[:, 0], boxes[:, 1], boxes[:, 2], boxes[:, 3]
+    left, top, right, bottom = boxes[:, 0], boxes[:, 1], boxes[:, 2], boxes[:, 3]
     dw = np.maximum(sizes[:, 0], 1e-6) * STRIP_FRACTION
     dh = np.maximum(sizes[:, 1], 1e-6) * STRIP_FRACTION
 
     strips = [
-        np.column_stack((l, t, np.minimum(l + dw, r), b)),  # inner left
-        np.column_stack((l - dw, t, l, b)),                 # outer left
-        np.column_stack((np.maximum(r - dw, l), t, r, b)),  # inner right
-        np.column_stack((r, t, r + dw, b)),                 # outer right
-        np.column_stack((l, t, r, np.minimum(t + dh, b))),  # inner top
-        np.column_stack((l, t - dh, r, t)),                 # outer top
-        np.column_stack((l, np.maximum(b - dh, t), r, b)),  # inner bottom
-        np.column_stack((l, b, r, b + dh)),                 # outer bottom
+        np.column_stack((left, top, np.minimum(left + dw, right), bottom)),  # inner left
+        np.column_stack((left - dw, top, left, bottom)),                 # outer left
+        np.column_stack((np.maximum(right - dw, left), top, right, bottom)),  # inner right
+        np.column_stack((right, top, right + dw, bottom)),                 # outer right
+        np.column_stack((left, top, right, np.minimum(top + dh, bottom))),  # inner top
+        np.column_stack((left, top - dh, right, top)),                 # outer top
+        np.column_stack((left, np.maximum(bottom - dh, top), right, bottom)),  # inner bottom
+        np.column_stack((left, bottom, right, bottom + dh)),                 # outer bottom
     ]
     return np.hstack([channels.mean_features(strip) for strip in strips])
 

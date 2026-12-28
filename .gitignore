@@ -3,3 +3,6 @@ artifacts/
 .venv/
 __pycache__/
 .DS_Store
+
+dist/
+.ruff_cache/

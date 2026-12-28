@@ -51,8 +51,8 @@ def crop_appearance(image: Image.Image, boxes: np.ndarray) -> np.ndarray:
     if not len(boxes):
         return np.empty((0, 0), dtype=np.float32)
     return np.stack([
-        _crop_features(image.crop(normalized_box_to_pixels((l, t, r - l, b - t), image.size)))
-        for l, t, r, b in boxes
+        _crop_features(image.crop(normalized_box_to_pixels((left, top, right - left, bottom - top), image.size)))
+        for left, top, right, bottom in boxes
     ])
 
 

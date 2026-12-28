@@ -70,3 +70,24 @@ When the evaluator also needs a code and model bundle, create a ZIP for the requ
 ```sh
 uv run --locked python package_submissions.py --track a
 ```
+
+## Development and release checks
+
+| Area | Start here |
+| --- | --- |
+| Hand detection and training | `src/hand_gesture_classification/track_a/` |
+| Crop classification and training | `src/hand_gesture_classification/track_b/` |
+| Annotation loading, crop features and run checkpoints | `src/hand_gesture_classification/shared/` |
+| Image-to-gesture inference | `src/hand_gesture_classification/pipeline.py` |
+| Local web demo | `src/hand_gesture_classification/live_demo.py` and `ui/` in the package |
+| Competition exports | `src/hand_gesture_classification/kaggle_submission.py` |
+
+GitHub Actions runs these checks without the course dataset or fitted models.
+
+```sh
+uvx ruff@0.15.1 check .
+uv run --locked python -m unittest discover -s tests -v
+uv build
+```
+
+Before tagging a release, use a fresh checkout with `uv sync --locked`. Point the demo at the intended model artifacts and check an image, a webcam frame, and a frame with no detected hand. Export both full competition CSVs and verify their headers, row counts and ID order against the templates. Record the released commit, artifact paths and matching local evaluation metrics. For an evaluator ZIP, also run an export from the extracted archive.

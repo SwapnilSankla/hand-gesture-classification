@@ -7,7 +7,7 @@ import sys
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from hand_gesture_classification.kaggle_submission import main
+from hand_gesture_classification.kaggle_submission import main  # noqa: E402
 
 
 if __name__ == "__main__":

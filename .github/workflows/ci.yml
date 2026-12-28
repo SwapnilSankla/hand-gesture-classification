@@ -1,0 +1,25 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install
+      - run: uv sync --locked
+      - run: uvx ruff@0.15.1 check .
+      - run: uv run --locked python -m unittest discover -s tests -v
+      - run: |
+          for command in train-a train-b predict demo submit; do
+            uv run --locked hand-gesture-classification "$command" --help
+          done
+          uv build

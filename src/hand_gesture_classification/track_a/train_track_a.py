@@ -161,6 +161,14 @@ def _fold_mining_rows(mining_rows, held_out_rows):
     return [row for row in mining_rows if row.user_id not in excluded_users][:1000]
 
 
+def _evaluate_photo(images, row, model):
+    with Image.open(image_path(images, row)) as image:
+        box = predict_hand(image, model)
+    if box is None:
+        return 0.0
+    return float(ious_for_boxes(np.asarray([box]), truth_corners(np.asarray(row.box)))[0])
+
+
 def _train_hand_prediction_pipeline(
     run,
     annotations_path: Path,
@@ -247,17 +255,10 @@ def _train_hand_prediction_pipeline(
         "verifier_weight": 4.0,
     }
 
-    # 5. Evaluate on person-disjoint test split
-    def eval_one(row):
-        with Image.open(image_path(images_path, row)) as image:
-            pred = predict_hand(image, model)
-        if pred is None:
-            return 0.0
-        return float(ious_for_boxes(pred[None, :], truth_corners(np.asarray(row.box)))[0])
-
+    # 5. Evaluate on the person-disjoint test split.
     def evaluate():
         with Parallel(n_jobs=number_of_workers) as pool:
-            return np.asarray(pool(delayed(eval_one)(row) for row in test_rows))
+            return np.asarray(pool(delayed(_evaluate_photo)(images_path, row, model) for row in test_rows))
 
     ious = run.checkpoint("test-ious", evaluate)
     metrics = {
