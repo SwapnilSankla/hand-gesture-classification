@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import numpy as np
-from joblib import Parallel, delayed
 from PIL import Image
 from xgboost import Booster, XGBClassifier
 
@@ -93,35 +92,36 @@ def _mined_samples(images: Path, detector: Booster, rows: list) -> np.ndarray:
     return np.concatenate(features) if features else np.empty((0, ChannelMap.feature_width), dtype=np.float32)
 
 
-def fit_detector(images: Path, rows: list, mining_rows: list, workers: int, *, seed: int = 42) -> Booster:
-    """Train a ChannelMap XGBClassifier with one round of hard-negative mining."""
-    batches = Parallel(n_jobs=workers)(
-        delayed(_detector_samples)(images, i, rows[i:i + 256], seed)
-        for i in range(0, len(rows), 256)
-    )
-    x_base = np.concatenate([b["features"] for b in batches])
-    y_base = np.concatenate([b["labels"] for b in batches])
-    pos_weight = float((y_base == 0).sum()) / max(int((y_base == 1).sum()), 1)
-
-    prelim = XGBClassifier(
-        n_estimators=100, max_depth=5, learning_rate=0.1, scale_pos_weight=pos_weight,
+def _fit_window_classifier(features, labels, workers, seed, *, preliminary):
+    positive_weight = float((labels == 0).sum()) / max(int((labels == 1).sum()), 1)
+    params = {"n_estimators": 100, "learning_rate": 0.1} if preliminary else {
+        "n_estimators": 200, "learning_rate": 0.08, "subsample": 0.8, "colsample_bytree": 0.7,
+    }
+    model = XGBClassifier(
+        **params, max_depth=5 if preliminary else 6, scale_pos_weight=positive_weight,
         tree_method="hist", n_jobs=workers, random_state=seed,
     )
-    prelim.fit(x_base, y_base)
-    booster = prelim.get_booster()
+    return model.fit(features, labels).get_booster()
 
-    mined = Parallel(n_jobs=workers)(
-        delayed(_mined_samples)(images, booster, mining_rows[i:i + 256])
-        for i in range(0, len(mining_rows), 256)
-    )
-    x_neg = np.concatenate(mined)
-    x_all = np.vstack((x_base, x_neg))
-    y_all = np.concatenate((y_base, np.zeros(len(x_neg), dtype=np.int8)))
-    pos_weight = float((y_all == 0).sum()) / max(int((y_all == 1).sum()), 1)
 
-    final = XGBClassifier(
-        n_estimators=200, max_depth=6, learning_rate=0.08, subsample=0.8, colsample_bytree=0.7,
-        scale_pos_weight=pos_weight, tree_method="hist", n_jobs=workers, random_state=seed,
+def fit_detector(run, stage, images: Path, rows: list, mining_rows: list, workers: int, *, seed: int = 42) -> Booster:
+    """Train a ChannelMap XGBClassifier with one round of hard-negative mining."""
+    batches = run.batches(
+        f"{stage}/initial", _detector_samples, workers,
+        ((images, start, rows[start:start + 256], seed) for start in range(0, len(rows), 256)),
     )
-    final.fit(x_all, y_all)
-    return final.get_booster()
+    features = [batch["features"] for batch in batches]
+    labels = np.concatenate([batch["labels"] for batch in batches])
+    if len(np.unique(labels)) < 2:
+        raise ValueError("Detector training needs both hand and background windows.")
+
+    def fit_preliminary():
+        return _fit_window_classifier(np.concatenate(features), labels, workers, seed, preliminary=True)
+
+    detector = run.checkpoint(f"{stage}/preliminary", fit_preliminary)
+    mined = run.batches(
+        f"{stage}/mined", _mined_samples, workers,
+        ((images, detector, mining_rows[start:start + 256]) for start in range(0, len(mining_rows), 256)),
+    )
+    targets = np.concatenate((labels, np.zeros(sum(map(len, mined)), dtype=np.int8)))
+    return _fit_window_classifier(np.concatenate([*features, *mined]), targets, workers, seed, preliminary=False)

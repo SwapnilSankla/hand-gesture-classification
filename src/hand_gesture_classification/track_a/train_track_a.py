@@ -6,13 +6,13 @@ from pathlib import Path
 from random import Random
 from typing import Any
 
-import joblib
 import numpy as np
 from joblib import Parallel, delayed
 from PIL import Image
 from sklearn.model_selection import GroupKFold, GroupShuffleSplit
 
 from ..shared.data import read_annotations, split_by_person
+from ..shared.runs import open_run
 from .channel_map import ChannelMap
 from .detector import fit_detector, scan_rectangles
 from .geometry import NMS_IOU, TOP_K, image_path, ious_for_boxes, ranked_nms, truth_corners
@@ -43,7 +43,7 @@ def _refiner_targets_for_batch(
     images: Path,
     batch: list[tuple[Any, np.ndarray, np.ndarray]],
     stage1_refiners=None,
-) -> tuple[list[np.ndarray], list[np.ndarray]]:
+) -> tuple[np.ndarray, np.ndarray] | None:
     """Compute (features, edge_targets) for overlapping proposals, optionally after stage-1 refinement."""
     ref_x, ref_y = [], []
     for row, boxes, margins in batch:
@@ -62,14 +62,14 @@ def _refiner_targets_for_batch(
             )
             ref_x.append(box_features(channels, b_good, margins[good]))
             ref_y.append(targets)
-    return ref_x, ref_y
+    return (np.vstack(ref_x), np.vstack(ref_y)) if ref_x else None
 
 
 def _verifier_samples_for_batch(
     images: Path,
     batch: list[tuple[Any, np.ndarray, np.ndarray]],
     refiners,
-) -> tuple[list[np.ndarray], list[np.ndarray]]:
+) -> tuple[np.ndarray, np.ndarray] | None:
     """Extract appearance features and target IoUs on refined proposals (fixing train/test mismatch)."""
     app_x, app_y = [], []
     for row, boxes, margins in batch:
@@ -86,7 +86,7 @@ def _verifier_samples_for_batch(
         order = np.unique(np.concatenate((top_margin, top_iou)))
         app_x.append(crop_appearance(image, refined[order]))
         app_y.append(ious[order])
-    return app_x, app_y
+    return np.vstack(app_x), np.concatenate(app_y)
 
 
 def _ranker_samples_for_batch(
@@ -94,7 +94,7 @@ def _ranker_samples_for_batch(
     batch: list[tuple[Any, np.ndarray, np.ndarray]],
     refiners,
     verifier,
-) -> list[tuple[np.ndarray, np.ndarray]]:
+) -> tuple[np.ndarray, np.ndarray, list[int]]:
     """Build per-image (ranking_features, true_ious) groups on person-disjoint proposals."""
     samples = []
     for row, boxes, margins in batch:
@@ -106,10 +106,11 @@ def _ranker_samples_for_batch(
         truth = truth_corners(np.asarray(row.box))
         ious = ious_for_boxes(refined, truth).astype(np.float32)
         samples.append((ranking_features(boxes, refined, margins, verify), ious))
-    return samples
+    return np.vstack([x for x, _ in samples]), np.concatenate([y for _, y in samples]), [len(y) for _, y in samples]
 
 
 def _fit_candidate_ranker(
+    run,
     images: Path,
     rank_proposals: list[tuple[Any, np.ndarray, np.ndarray]],
     refiners,
@@ -119,19 +120,49 @@ def _fit_candidate_ranker(
     """Train a pairwise XGBRanker on person-disjoint out-of-fold proposals."""
     if not rank_proposals:
         return None
-    shards = Parallel(n_jobs=workers)(
-        delayed(_ranker_samples_for_batch)(images, rank_proposals[i:i + 256], refiners, verifier)
-        for i in range(0, len(rank_proposals), 256)
+    shards = run.batches(
+        "ranker-samples", _ranker_samples_for_batch, workers,
+        ((images, rank_proposals[i:i + 256], refiners, verifier) for i in range(0, len(rank_proposals), 256)),
     )
-    items = [item for shard in shards for item in shard]
-    x_rank = np.vstack([x for x, _ in items])
-    y_rank = np.concatenate([y for _, y in items])
-    groups = [len(y) for _, y in items]
-    print(f"Training pairwise candidate ranker on {len(items):,} images ({len(x_rank):,} boxes)...", flush=True)
+    x_rank = np.vstack([x for x, _, _ in shards])
+    y_rank = np.concatenate([y for _, y, _ in shards])
+    groups = [size for _, _, sizes in shards for size in sizes]
+    print(f"Training pairwise candidate ranker on {len(groups):,} images ({len(x_rank):,} boxes)...", flush=True)
     return fit_ranker(x_rank, y_rank, groups, workers, seed=SEED)
 
 
+def _fit_edge_stage(run, stage, images, proposals, workers, previous=None):
+    batches = run.batches(
+        f"edge-{stage}-samples", _refiner_targets_for_batch, workers,
+        ((images, proposals[i:i + 256], previous) for i in range(0, len(proposals), 256)),
+    )
+    batches = [batch for batch in batches if batch is not None]
+    if not batches:
+        raise ValueError(f"No proposals qualify for the stage-{stage} refiner.")
+    features = np.vstack([x for x, _ in batches])
+    targets = np.vstack([y for _, y in batches])
+    print(f"Training stage-{stage} edge refiners on {len(features):,} boxes.", flush=True)
+    return fit_refiners(features, targets, workers, seed=SEED if stage == 1 else SEED + 10)
+
+
+def _fit_appearance(run, images, proposals, refiners, workers):
+    batches = run.batches(
+        "appearance-samples", _verifier_samples_for_batch, workers,
+        ((images, proposals[i:i + 256], refiners) for i in range(0, len(proposals), 256)),
+    )
+    features = np.vstack([x for x, _ in batches])
+    targets = np.concatenate([y for _, y in batches])
+    print(f"Training appearance verifier on {len(features):,} refined crops.", flush=True)
+    return fit_verifier(features, targets, workers, seed=SEED)
+
+
+def _fold_mining_rows(mining_rows, held_out_rows):
+    excluded_users = {row.user_id for row in held_out_rows}
+    return [row for row in mining_rows if row.user_id not in excluded_users][:1000]
+
+
 def _train_hand_prediction_pipeline(
+    run,
     annotations_path: Path,
     images_path: Path,
     number_of_detector_images: int,
@@ -149,46 +180,46 @@ def _train_hand_prediction_pipeline(
     verifier_rows = rng.sample(train_pool, min(number_of_verifier_images, len(train_pool)))
     test_rows = rng.sample(test_pool, min(number_of_test_images, len(test_pool)))
 
+    run.record_split("local", detector=detector_rows, mining=mining_rows, proposals=verifier_rows, test=test_rows)
+    if len({row.user_id for row in verifier_rows}) < 3:
+        raise ValueError("Track A needs at least three training people for out-of-fold proposals.")
+
     # 1. Fit 3 person-grouped fold detectors to generate leak-free proposals
     folds = GroupKFold(n_splits=3)
     ver_users = [r.user_id for r in verifier_rows]
     proposals: list[tuple[Any, np.ndarray, np.ndarray]] = []
     for fold_idx, (tr_idx, va_idx) in enumerate(folds.split(verifier_rows, groups=ver_users)):
         print(f"Training fold {fold_idx + 1}/3 detector for out-of-fold proposals...", flush=True)
-        fold_det = fit_detector(
-            images_path, [verifier_rows[i] for i in tr_idx], mining_rows[:1000], number_of_workers, seed=SEED
+        name = f"fold-{fold_idx + 1}"
+        train_rows = [verifier_rows[i] for i in tr_idx]
+        held_out_rows = [verifier_rows[i] for i in va_idx]
+        fold_mining = _fold_mining_rows(mining_rows, held_out_rows)
+        run.record_split(name, detector=train_rows, mining=fold_mining, proposals=held_out_rows)
+        fold_det = run.checkpoint(
+            f"{name}/detector", fit_detector, run, name, images_path, train_rows, fold_mining,
+            number_of_workers, seed=SEED,
         )
-        va_rows = [verifier_rows[i] for i in va_idx]
-        shards = Parallel(n_jobs=number_of_workers)(
-            delayed(_collect_proposals_for_rows)(images_path, va_rows[i:i + 256], fold_det)
-            for i in range(0, len(va_rows), 256)
+        shards = run.batches(
+            f"{name}/proposals", _collect_proposals_for_rows, number_of_workers,
+            ((images_path, held_out_rows[i:i + 256], fold_det) for i in range(0, len(held_out_rows), 256)),
+            mmap_mode=None,
         )
         for shard in shards:
             proposals.extend(shard)
+    if not proposals:
+        raise ValueError("No out-of-fold hand proposals. Check the input images and training sample.")
 
-    # 2. Fit full detector
-    print("Training final detector...", flush=True)
-    final_detector = fit_detector(images_path, detector_rows, mining_rows, number_of_workers, seed=SEED)
-
-    # 3. Fit 2-stage edge-offset refiners
-    ref1_shards = Parallel(n_jobs=number_of_workers)(
-        delayed(_refiner_targets_for_batch)(images_path, proposals[i:i + 256])
-        for i in range(0, len(proposals), 256)
+    # 2. Fit the detector used at inference.
+    print("Preparing the final detector.", flush=True)
+    final_detector = run.checkpoint(
+        "final-detector/model", fit_detector, run, "final-detector", images_path, detector_rows, mining_rows,
+        number_of_workers, seed=SEED,
     )
-    X_ref1 = np.vstack([x for rx, _ in ref1_shards for x in rx])
-    Y_ref1 = np.vstack([y for _, ry in ref1_shards for y in ry])
-    print(f"Training stage-1 edge refiners on {len(X_ref1):,} boxes...", flush=True)
-    stage1_refiners = fit_refiners(X_ref1, Y_ref1, number_of_workers, seed=SEED)
 
-    ref2_shards = Parallel(n_jobs=number_of_workers)(
-        delayed(_refiner_targets_for_batch)(images_path, proposals[i:i + 256], stage1_refiners)
-        for i in range(0, len(proposals), 256)
-    )
-    X_ref2 = np.vstack([x for rx, _ in ref2_shards for x in rx])
-    Y_ref2 = np.vstack([y for _, ry in ref2_shards for y in ry])
-    print(f"Training stage-2 edge refiners on {len(X_ref2):,} boxes...", flush=True)
-    stage2_refiners = fit_refiners(X_ref2, Y_ref2, number_of_workers, seed=SEED + 10)
-    refiners = (stage1_refiners, stage2_refiners)
+    # 3. Fit two refiners on successive versions of each proposal.
+    stage1 = run.checkpoint("edge-1", _fit_edge_stage, run, 1, images_path, proposals, number_of_workers)
+    stage2 = run.checkpoint("edge-2", _fit_edge_stage, run, 2, images_path, proposals, number_of_workers, stage1)
+    refiners = stage1, stage2
 
     # 4. Split proposals by person: 75% for verifier, 25% leak-free for candidate ranker
     prop_users = [row.user_id for row, _, _ in proposals]
@@ -201,16 +232,12 @@ def _train_hand_prediction_pipeline(
     else:
         ver_proposals, rank_proposals = proposals, []
 
-    app_shards = Parallel(n_jobs=number_of_workers)(
-        delayed(_verifier_samples_for_batch)(images_path, ver_proposals[i:i + 256], refiners)
-        for i in range(0, len(ver_proposals), 256)
+    run.record_split("proposal_fit", verifier=[row for row, _, _ in ver_proposals],
+                     ranker=[row for row, _, _ in rank_proposals])
+    verifier = run.checkpoint("verifier", _fit_appearance, run, images_path, ver_proposals, refiners, number_of_workers)
+    ranker = run.checkpoint(
+        "ranker", _fit_candidate_ranker, run, images_path, rank_proposals, refiners, verifier, number_of_workers,
     )
-    X_app = np.vstack([x for ax, _ in app_shards for x in ax])
-    y_app = np.concatenate([y for _, ay in app_shards for y in ay])
-    print(f"Training appearance verifier on {len(X_app):,} refined crops...", flush=True)
-    verifier = fit_verifier(X_app, y_app, number_of_workers, seed=SEED)
-
-    ranker = _fit_candidate_ranker(images_path, rank_proposals, refiners, verifier, number_of_workers)
 
     model: dict[str, Any] = {
         "detector": final_detector,
@@ -228,7 +255,11 @@ def _train_hand_prediction_pipeline(
             return 0.0
         return float(ious_for_boxes(pred[None, :], truth_corners(np.asarray(row.box)))[0])
 
-    ious = np.array(Parallel(n_jobs=number_of_workers)(delayed(eval_one)(r) for r in test_rows))
+    def evaluate():
+        with Parallel(n_jobs=number_of_workers) as pool:
+            return np.asarray(pool(delayed(eval_one)(row) for row in test_rows))
+
+    ious = run.checkpoint("test-ious", evaluate)
     metrics = {
         "test_images": len(test_rows),
         "mean_iou": float(ious.mean()),
@@ -238,15 +269,7 @@ def _train_hand_prediction_pipeline(
     return model, metrics
 
 
-def _save_model_as_artifacts(model: dict[str, Any], output_dir: Path) -> None:
-    joblib.dump(model, output_dir / "model.joblib")
-
-
-def _save_model_metrics_as_artifacts(metrics: dict[str, Any], output_dir: Path) -> None:
-    (output_dir / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
-
-
-def _parse_arguments(argv=None):
+def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_a"))
@@ -256,39 +279,20 @@ def _parse_arguments(argv=None):
     parser.add_argument("--number-of-test-images", type=int, default=2000)
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args(argv)
-    return (
-        args.data_dir,
-        args.output_dir,
-        args.number_of_detector_images,
-        args.number_of_mining_images,
-        args.number_of_verifier_images,
-        args.number_of_test_images,
-        args.workers,
-    )
-
-
-def main(argv=None) -> None:
-    (
-        data_dir,
-        output_dir,
-        number_of_detector_images,
-        number_of_mining_images,
-        number_of_verifier_images,
-        number_of_test_images,
-        workers,
-    ) = _parse_arguments(argv)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    model, metrics = _train_hand_prediction_pipeline(
-        data_dir / "train.csv",
-        data_dir / "photos/train",
-        number_of_detector_images,
-        number_of_mining_images,
-        number_of_verifier_images,
-        number_of_test_images,
-        workers,
-    )
-    _save_model_as_artifacts(model, output_dir)
-    _save_model_metrics_as_artifacts(metrics, output_dir)
+    settings = {key: value for key, value in vars(args).items() if key not in {"data_dir", "output_dir"}}
+    if any(value < 1 for value in settings.values()):
+        parser.error("All photo counts and the worker count must be positive.")
+    annotations = args.data_dir / "train.csv"
+    try:
+        with open_run(args.output_dir, "a", annotations, {"seed": SEED, "test_size": 0.2, **settings}) as run:
+            if run.complete:
+                metrics = run.metrics()
+            else:
+                settings["number_of_workers"] = settings.pop("workers")
+                model, metrics = _train_hand_prediction_pipeline(run, annotations, args.data_dir / "photos/train", **settings)
+                run.finish(model, metrics)
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
     print(json.dumps(metrics, indent=2), flush=True)
 
 

@@ -35,6 +35,10 @@ uv run --locked hand-gesture-classification train-b \
   --train-sample-size 1000 --output-dir artifacts/smoke/track_b
 ```
 
+Use a fresh `--output-dir` for a new experiment. Each run records its settings, software versions and annotation fingerprint in `run.json`, and the photo and person IDs in `splits/`. Rerun the same command with the same data and output directory to resume after an interruption. Completed stages and feature batches are reused from `checkpoints/`. Keep the source images fixed for a run. Use a new directory if the settings or training code change, or if the destination already contains artifacts from an older version.
+
+Track A excludes each fold's held-out people from both detector fitting and hard-negative mining. Checkpoints reduce repeated work, but each model fit still needs working memory for its feature matrix. Start with fewer workers or smaller training counts when benchmarking memory on your machine.
+
 Track A reports mean IoU and the shares at IoU ≥ 0.50 and ≥ 0.75. Track B reports accuracy and macro-F1 on annotated crops. Use each command's `--help` for all options. With no output override, the trainers write to `artifacts/track_a/` and `artifacts/track_b/`.
 
 ## Predict an image or run the demo
