@@ -246,7 +246,7 @@ def _save_model_metrics_as_artifacts(metrics: dict[str, Any], output_dir: Path) 
     (output_dir / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
 
 
-def _parse_arguments():
+def _parse_arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_a"))
@@ -255,7 +255,7 @@ def _parse_arguments():
     parser.add_argument("--number-of-verifier-images", type=int, default=20000)
     parser.add_argument("--number-of-test-images", type=int, default=2000)
     parser.add_argument("--workers", type=int, default=6)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     return (
         args.data_dir,
         args.output_dir,
@@ -267,7 +267,7 @@ def _parse_arguments():
     )
 
 
-def main() -> None:
+def main(argv=None) -> None:
     (
         data_dir,
         output_dir,
@@ -276,7 +276,7 @@ def main() -> None:
         number_of_verifier_images,
         number_of_test_images,
         workers,
-    ) = _parse_arguments()
+    ) = _parse_arguments(argv)
     output_dir.mkdir(parents=True, exist_ok=True)
     model, metrics = _train_hand_prediction_pipeline(
         data_dir / "train.csv",

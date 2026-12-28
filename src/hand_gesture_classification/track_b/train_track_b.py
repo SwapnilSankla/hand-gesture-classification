@@ -19,14 +19,14 @@ from ..shared.image_feature_extraction import extract_image_features
 from ..shared.data import HandAnnotation, read_annotations, split_by_person
 
 
-def _parse_arguments():
+def _parse_arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("dataset/track_a_data"))
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/track_b"))
     parser.add_argument("--train-sample-size", type=int, default=10_000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--test-split-percentage", type=float, default=0.2)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     return args.data_dir, args.output_dir, args.train_sample_size, args.seed, args.test_split_percentage
 
 def _split_annotations_by_person(annotations: Iterator[HandAnnotation], seed: int, test_size: float) -> tuple[list[HandAnnotation], list[HandAnnotation]]:
@@ -111,8 +111,8 @@ def _classify(annotations_path: Path, images_path: Path, seed: int, test_split_p
     
     return pipeline, metrics
     
-def main() -> None:
-    data_dir, output_dir, train_sample_size, seed, test_split_percentage = _parse_arguments()
+def main(argv=None) -> None:
+    data_dir, output_dir, train_sample_size, seed, test_split_percentage = _parse_arguments(argv)
     
     pipeline, metrics = _classify(
         annotations_path = data_dir / "train.csv",

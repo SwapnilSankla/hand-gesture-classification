@@ -1,7 +1,7 @@
 [project]
 name = "hand-gesture-classification"
 version = "0.1.0"
-description = "Add your description here"
+description = "Hand detection and gesture classification"
 readme = "README.md"
 authors = [
     { email = "swapnil.sankla@gmail.com" }
@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
-hand-gesture-classification = "hand_gesture_classification:main"
+hand-gesture-classification = "hand_gesture_classification.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

@@ -1,28 +1,68 @@
-This is the code repository for building an end to end pipeline of detecting the hand in the given image and then classifying the hand position into a gesture.
+# Hand Gesture Classification
 
-## Track A
+Track A finds a hand in a full image. Track B classifies a hand crop. The local demo runs Track A, crops its predicted box, and passes that crop to Track B.
 
-Extract the course's Track A data as shown in the Track B instructions below. Run the following from the repository root.
+## Setup
 
-```sh
-uv sync --locked
-uv run --locked python -m hand_gesture_classification.track_a.train_track_a \
-  --train-photos 10000 --test-photos 400 --mining-workers 6
-```
-
-## Track B
-
-With the course data extracted to `dataset/track_a_data/`, run:
+Install [uv](https://docs.astral.sh/uv/), then run from the repository root. The project pins Python 3.14 in `.python-version`.
 
 ```sh
 uv sync --locked
-uv run --locked python -m hand_gesture_classification.track_b.train_track_b
+uv run --locked hand-gesture-classification --help
 ```
 
-The run holds out roughly 20% of people for the local test split and samples 10,000 photos from the remaining people. It fits a pixel-based classifier and writes the trained model and local test metrics to `artifacts/track_b/`.
-Provide `train-sample-size` argument to train_track_b if you want to specify different train sample size than 10,000
+Extract the course training data into this layout. Both tracks train from the same annotated images.
 
-## Running Demo UI application
+```text
+dataset/track_a_data/
+├── train.csv
+└── photos/
+    └── train/
+        └── <image_id>.jpg
 ```
-uv run --locked python -m hand_gesture_classification.live_demo
+
+## Train and evaluate
+
+Both trainers hold out people for local testing and save `model.joblib` and `metrics.json` under the chosen output directory. Use separate output directories for smoke runs and artifacts you want to serve.
+
+```sh
+uv run --locked hand-gesture-classification train-a \
+  --number-of-detector-images 1000 --number-of-mining-images 200 \
+  --number-of-verifier-images 1000 --number-of-test-images 100 \
+  --workers 2 --output-dir artifacts/smoke/track_a
+
+uv run --locked hand-gesture-classification train-b \
+  --train-sample-size 1000 --output-dir artifacts/smoke/track_b
+```
+
+Track A reports mean IoU and the shares at IoU ≥ 0.50 and ≥ 0.75. Track B reports accuracy and macro-F1 on annotated crops. Use each command's `--help` for all options. With no output override, the trainers write to `artifacts/track_a/` and `artifacts/track_b/`.
+
+## Predict an image or run the demo
+
+Set `--artifacts` to the directory containing both track directories. It defaults to `artifacts/`. Load only model files from sources you trust.
+
+```sh
+uv run --locked hand-gesture-classification predict path/to/image.jpg --artifacts artifacts/smoke
+uv run --locked hand-gesture-classification demo --artifacts artifacts/smoke
+```
+
+Open [Gesture Lab](http://127.0.0.1:8000) for webcam and image upload. The Python server binds to loopback.
+
+## Export competition predictions
+
+Each competition data directory must contain `sample_submission.csv` and `test/`, with filenames matching the sample's IDs. Track A takes full images and writes normalized `x,y,w,h`. Track B takes the supplied hand crops and writes gesture labels.
+
+```sh
+uv run --locked hand-gesture-classification submit --track a \
+  --data-dir path/to/track_a --limit 3 --output artifacts/track_a_smoke.csv
+uv run --locked hand-gesture-classification submit --track b \
+  --data-dir path/to/track_b --output artifacts/track_b_submission.csv
+```
+
+Omit `--limit` for a complete CSV. The exporter keeps template order and reports the image ID if Track A cannot produce a valid box.
+
+When the evaluator also needs a code and model bundle, create a ZIP for the requested track.
+
+```sh
+uv run --locked python package_submissions.py --track a
 ```
