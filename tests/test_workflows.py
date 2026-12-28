@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 import joblib
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from sklearn.dummy import DummyClassifier
 
 from hand_gesture_classification.kaggle_submission import export
@@ -20,6 +20,7 @@ from hand_gesture_classification.track_b.features import gesture_features
 from hand_gesture_classification.shared.runs import open_run
 from hand_gesture_classification.track_a.geometry import box_to_xywh, clip_box
 from hand_gesture_classification.track_a.train_track_a import _evaluate_photo, _fold_mining_rows
+from hand_gesture_classification.track_b.second_finger import second_finger_features
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -67,6 +68,24 @@ class DataContractTests(unittest.TestCase):
         self.assertIsNone(result["box"])
         self.assertIsNone(result["gesture"])
         self.assertEqual(result["timing_ms"]["classification"], 0)
+
+
+class TrackBFeatureTests(unittest.TestCase):
+    def test_second_finger_feature_detects_separated_ridges(self):
+        single = Image.new("RGB", (48, 56), (20, 20, 20))
+        ImageDraw.Draw(single).rectangle((14, 2, 19, 36), fill=(205, 148, 105))
+        double = single.copy()
+        ImageDraw.Draw(double).rectangle((32, 2, 37, 36), fill=(205, 148, 105))
+
+        one = second_finger_features(single)
+        two = second_finger_features(double)
+        self.assertEqual(one.shape, (72,))
+        self.assertEqual(two.shape, one.shape)
+        self.assertTrue(np.isfinite(two).all())
+        # The first value in each region is the strength of the weaker ridge.
+        upright = 24
+        self.assertTrue(np.all(one[upright:upright + 24:4] == 0))
+        self.assertGreater(two[upright:upright + 24:4].max(), 0.1)
 
 
 class TrainingRunTests(unittest.TestCase):

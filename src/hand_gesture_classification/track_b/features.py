@@ -9,6 +9,7 @@ from skimage.feature import hog
 
 from ..shared.data import HandAnnotation, load_hand_crop
 from .finger_spacing import finger_spacing
+from .second_finger import second_finger_features
 
 
 def extract_image_features(
@@ -24,7 +25,7 @@ def extract_image_features(
 
 
 def gesture_features(hand_cropped_image: Image.Image) -> NDArray[np.float32]:
-    """Combine 28 × 28 pixels, HOG on a 128 × 128 crop, and finger spacing."""
+    """Combine 28 × 28 pixels, HOG on a 128 × 128 crop, and finger geometry."""
     grayscaled_128 = _convert_image_to_greyscale(hand_cropped_image, size=128)
     grayscaled_28 = grayscaled_128.resize((28, 28), Image.Resampling.BILINEAR)
     return np.concatenate(
@@ -32,6 +33,7 @@ def gesture_features(hand_cropped_image: Image.Image) -> NDArray[np.float32]:
             _grayscale_pixels(grayscaled_28),
             _hog_features(grayscaled_128, cell_size=8),
             finger_spacing(hand_cropped_image),
+            second_finger_features(hand_cropped_image),
         )
     )
 
