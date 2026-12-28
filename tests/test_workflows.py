@@ -21,6 +21,7 @@ from hand_gesture_classification.shared.runs import open_run
 from hand_gesture_classification.track_a.geometry import box_to_xywh, clip_box
 from hand_gesture_classification.track_a.train_track_a import _evaluate_photo, _fold_mining_rows
 from hand_gesture_classification.track_b.second_finger import second_finger_features
+from hand_gesture_classification.track_b.train_track_b import build_classifier
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -71,6 +72,17 @@ class DataContractTests(unittest.TestCase):
 
 
 class TrackBFeatureTests(unittest.TestCase):
+    def test_classifier_weights_only_the_spacing_features(self):
+        crop = Image.new("RGB", (48, 56))
+        count = len(gesture_features(crop))
+        pipeline = build_classifier(count)
+        transform = pipeline.named_steps["featuregroups"]
+        weighted = transform.transform(np.ones((1, count), dtype=np.float32))[0]
+        self.assertEqual(count, 9388)
+        np.testing.assert_array_equal(weighted[:8884], 1)
+        np.testing.assert_array_equal(weighted[8884:9316], 1.5)
+        np.testing.assert_array_equal(weighted[9316:], 1)
+
     def test_second_finger_feature_detects_separated_ridges(self):
         single = Image.new("RGB", (48, 56), (20, 20, 20))
         ImageDraw.Draw(single).rectangle((14, 2, 19, 36), fill=(205, 148, 105))

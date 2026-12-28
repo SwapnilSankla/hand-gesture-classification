@@ -8,8 +8,20 @@ from numpy.typing import NDArray
 from skimage.feature import hog
 
 from ..shared.data import HandAnnotation, load_hand_crop
-from .finger_spacing import finger_spacing
+from .finger_spacing import SPACING_WIDTH, finger_spacing
 from .second_finger import second_finger_features
+
+PIXEL_SIZE = 28
+HOG_IMAGE_SIZE = 128
+HOG_CELL_SIZE = 8
+HOG_BLOCK_SIZE = 2
+HOG_ORIENTATIONS = 9
+
+_HOG_BLOCKS_PER_SIDE = HOG_IMAGE_SIZE // HOG_CELL_SIZE - HOG_BLOCK_SIZE + 1
+_SPACING_START = (
+    PIXEL_SIZE**2 + _HOG_BLOCKS_PER_SIDE**2 * HOG_BLOCK_SIZE**2 * HOG_ORIENTATIONS
+)
+SPACING_FEATURES = slice(_SPACING_START, _SPACING_START + SPACING_WIDTH)
 
 
 def extract_image_features(
@@ -26,12 +38,16 @@ def extract_image_features(
 
 def gesture_features(hand_cropped_image: Image.Image) -> NDArray[np.float32]:
     """Combine 28 × 28 pixels, HOG on a 128 × 128 crop, and finger geometry."""
-    grayscaled_128 = _convert_image_to_greyscale(hand_cropped_image, size=128)
-    grayscaled_28 = grayscaled_128.resize((28, 28), Image.Resampling.BILINEAR)
+    grayscaled_128 = _convert_image_to_greyscale(
+        hand_cropped_image, size=HOG_IMAGE_SIZE
+    )
+    grayscaled_28 = grayscaled_128.resize(
+        (PIXEL_SIZE, PIXEL_SIZE), Image.Resampling.BILINEAR
+    )
     return np.concatenate(
         (
             _grayscale_pixels(grayscaled_28),
-            _hog_features(grayscaled_128, cell_size=8),
+            _hog_features(grayscaled_128, cell_size=HOG_CELL_SIZE),
             finger_spacing(hand_cropped_image),
             second_finger_features(hand_cropped_image),
         )
@@ -62,8 +78,8 @@ def _hog_features(
     """Describe edge directions in overlapping blocks of square cells."""
     return hog(
         np.asarray(grayscaled_image, dtype=np.float32),
-        orientations=9,
+        orientations=HOG_ORIENTATIONS,
         pixels_per_cell=(cell_size, cell_size),
-        cells_per_block=(2, 2),
+        cells_per_block=(HOG_BLOCK_SIZE, HOG_BLOCK_SIZE),
         block_norm="L2-Hys",
     )

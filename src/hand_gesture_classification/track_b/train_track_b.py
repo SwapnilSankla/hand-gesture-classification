@@ -1,18 +1,36 @@
 """Train and evaluate an RBF SVM on annotated hand crops."""
 
 import argparse
+from functools import partial
 from pathlib import Path
 from random import Random
 
+import numpy as np
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 from sklearn.svm import SVC
 
 from ..shared.data import read_annotations, split_by_person
-from .features import extract_image_features
 from ..shared.runs import open_run
 from ..shared.utils import measure_time
+from .features import SPACING_FEATURES, extract_image_features
+
+
+SPACING_WEIGHT = 1.5
+
+
+def build_classifier(feature_count: int) -> Pipeline:
+    """Apply the spacing weight after standardization and save it with the classifier."""
+    weights = np.ones(feature_count, dtype=np.float64)
+    weights[SPACING_FEATURES] = SPACING_WEIGHT
+    return Pipeline(
+        [
+            ("standardscaler", StandardScaler()),
+            ("featuregroups", FunctionTransformer(partial(np.multiply, weights))),
+            ("svc", SVC(kernel="rbf", C=4, gamma="scale")),
+        ]
+    )
 
 
 def train(run, annotations_path, images, *, seed, test_split_percentage, train_sample_size):
@@ -30,7 +48,7 @@ def train(run, annotations_path, images, *, seed, test_split_percentage, train_s
     print(f"Extracting features for {len(train_rows):,} training images.", flush=True)
     x_train = run.checkpoint("train-features", extract_image_features, images, train_rows)
     x_test = run.checkpoint("test-features", extract_image_features, images, test)
-    pipeline = make_pipeline(StandardScaler(), SVC(kernel="rbf", C=4, gamma="scale"))
+    pipeline = build_classifier(x_train.shape[1])
     model, fit_seconds = run.checkpoint("classifier", measure_time(pipeline.fit), x_train, y_train)
     predictions, predict_seconds = measure_time(model.predict)(x_test)
     return model, {
@@ -38,6 +56,7 @@ def train(run, annotations_path, images, *, seed, test_split_percentage, train_s
         "test_split_percentage": test_split_percentage,
         "train_images_used": len(train_rows),
         "local_test_images": len(test),
+        "spacing_feature_weight": SPACING_WEIGHT,
         "macro_f1": f1_score(y_test, predictions, labels=labels, average="macro"),
         "accuracy": accuracy_score(y_test, predictions),
         "class_metrics": classification_report(y_test, predictions, labels=labels, output_dict=True, zero_division=0),
