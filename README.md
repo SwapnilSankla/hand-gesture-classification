@@ -41,6 +41,39 @@ Track A excludes each fold's held-out people from both detector fitting and hard
 
 Track A reports mean IoU and the shares at IoU ≥ 0.50 and ≥ 0.75. Track B reports accuracy and macro-F1 on annotated crops. Use each command's `--help` for all options. With no output override, the trainers write to `artifacts/track_a/` and `artifacts/track_b/`.
 
+## How Track A finds a hand
+
+Track A takes a full image and returns one hand box. The detector proposes locations, the refiners adjust the edges, and the verifier and ranker help choose the final box.
+
+| Stage | What happens | Code |
+| --- | --- | --- |
+| Propose boxes | Slide rectangles of several sizes and aspect ratios across the image. An XGBoost classifier scores each window using pooled YCbCr colour and gradient features. Integral images let overlapping windows reuse those features. | [Detector](src/hand_gesture_classification/track_a/detector.py), [channel map](src/hand_gesture_classification/track_a/channel_map.py) |
+| Keep a shortlist | Visit boxes in detector-score order and suppress boxes that overlap a higher-scoring box by more than 0.65 IoU. Keep up to 100 candidates. | [Box geometry](src/hand_gesture_classification/track_a/geometry.py) |
+| Refine the edges | Run two passes. Each predicts how far to move the left, top, right, and bottom edges using features from the box, its surroundings, and thin strips along its boundaries. The second pass recomputes features around the updated box. | [Refiner](src/hand_gesture_classification/track_a/refiner.py) |
+| Score crop appearance | Estimate how well each refined box overlaps the hand using grayscale pixels, HOG edge features, and colour statistics from the crop. The verifier learns to predict IoU. | [Verifier](src/hand_gesture_classification/track_a/verifier.py) |
+| Rank and fuse | A pairwise ranker combines detector and verifier scores with box geometry and agreement among nearby boxes. The winner moves 25% toward the IoU-weighted average of refined boxes that overlap it by at least 0.80 IoU. If the artifact has no fitted ranker, the picker uses a weighted sum of detector and verifier scores. | [Ranker](src/hand_gesture_classification/track_a/ranker.py), [prediction flow](src/hand_gesture_classification/track_a/predict_track_a.py) |
+
+### How Track A is trained
+
+The [training command](src/hand_gesture_classification/track_a/train_track_a.py) holds out roughly 20% of people for the local test split. The window classifier first learns from annotated hand windows and background windows. It then scans training photos to find high-scoring wrong windows and retrains with those hard negatives.
+
+The trainer fits three fold detectors to generate proposals for the downstream models. Each detector proposes boxes for people excluded from its fitting and hard-negative mining. The two refiners learn edge offsets from proposals that already overlap the annotated hand by at least 0.25 IoU. The verifier and pairwise ranker use separate people when enough are available. The saved `track_a/model.joblib` contains the final detector, both refiner passes, the verifier, and the ranker when fitted. The held-out local test evaluates the assembled Track A detector end to end.
+
+## How Track A and Track B work together
+
+```text
+Full image → Track A → normalized hand box → crop from the input image
+           → Track B → gesture label
+```
+
+The two tracks train separately and meet at inference in [`HandGesturePipeline`](src/hand_gesture_classification/pipeline.py). Track B trains on annotated crops using grayscale pixels and HOG features, then fits a standard scaler and an RBF SVM. At inference it applies the same features to the crop supplied by Track A.
+
+1. The Python pipeline loads `track_a/model.joblib` and `track_b/model.joblib` once when it starts.
+2. Track A returns normalized `[left, top, right, bottom]` coordinates. The pipeline maps those coordinates to pixel bounds on the input image, crops the box, and calls [Track B inference](src/hand_gesture_classification/track_b/predict_track_b.py).
+3. The result contains the box, gesture label, and per-stage timings in milliseconds. If Track A returns no valid box, both `box` and `gesture` are `null` and the pipeline skips classification. A valid winning box always goes to Track B, so a background box can still produce a gesture label.
+
+The CLI and browser demo call this same Python pipeline. [Browser JavaScript](src/hand_gesture_classification/ui/demo.js) sends a JPEG over HTTP to the [local Python server](src/hand_gesture_classification/live_demo.py). Image uploads use `POST /predict` and webcam frames use `POST /predict/live`. Both routes run the same inference logic and return JSON that the browser uses to draw the box and show the label. The competition exports call the individual track predictors because Track A receives full images and Track B receives hand crops.
+
 ## Predict an image or run the demo
 
 Set `--artifacts` to the directory containing both track directories. It defaults to `artifacts/`. Load only model files from sources you trust.
