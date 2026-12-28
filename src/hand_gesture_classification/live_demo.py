@@ -14,16 +14,7 @@ from threading import Lock
 from PIL import Image
 from threadpoolctl import threadpool_limits
 
-from .classification import pixel_hog64_features, pixel_hog64_spacing_features
-from .pipeline import GesturePipeline, TRACK_B_MODEL
-
-
-TRACK_B_MODELS = {
-    "baseline": (TRACK_B_MODEL, pixel_hog64_features),
-    "mixed": ("track_b_detector_crops/model.joblib", pixel_hog64_features),
-    "spacing": ("track_b_detector_crops_spacing/model.joblib", pixel_hog64_spacing_features),
-    "spatial": ("track_b_detector_crops_spatial_spacing/model.joblib", partial(pixel_hog64_spacing_features, spatial=True)),
-}
+from hand_gesture_classification.pipeline import HandGesturePipeline
 
 MAX_BYTES = 8 * 1024 * 1024
 MAX_PIXELS = 4_000_000
@@ -35,8 +26,7 @@ ASSETS = {
 
 
 def handler(pipeline):
-    model_lock = Lock()
-    assets = files("hand_gesture_classification").joinpath("demo")
+    assets = files("hand_gesture_classification").joinpath("ui")
 
     class DemoHandler(BaseHTTPRequestHandler):
         def setup(self):
@@ -92,8 +82,7 @@ def handler(pipeline):
                         self.json_response(HTTPStatus.BAD_REQUEST, {"error": "Use an image under 4 megapixels."})
                         return
                     photo.load()
-                    with model_lock:
-                        result = pipeline.predict(photo, camera=self.path == "/predict/live")
+                    result = pipeline.predict(photo)
             except (OSError, Image.DecompressionBombError):
                 self.json_response(HTTPStatus.BAD_REQUEST, {"error": "The image could not be read."})
                 return
@@ -110,20 +99,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, default=Path("artifacts"))
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--classifier", choices=TRACK_B_MODELS, default="spatial",
-                        help="Which Track B classifier to use. The default uses position-specific spacing.")
     parser.add_argument("--threads", type=int, default=2)
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("--port must be from 0 to 65535")
     if args.threads < 1:
         parser.error("--threads must be positive")
-    checkpoint, extract = TRACK_B_MODELS[args.classifier]
-    track_b_model = args.artifacts / checkpoint
-    print(f"Loading Track A and the {args.classifier} Track B classifier ({track_b_model})…", flush=True)
+    track_a_model_path = args.artifacts / "track_a/model.joblib"
+    track_b_model_path = args.artifacts / "track_b/model.joblib"
     with threadpool_limits(limits=args.threads):
         try:
-            pipeline = GesturePipeline(args.artifacts, track_b_model=track_b_model, track_b_features=extract)
+            pipeline = HandGesturePipeline(track_a_model_path, track_b_model_path)
         except FileNotFoundError as error:
             parser.exit(1, f"Missing model artifact: {error.filename or error}\n")
         try:
