@@ -41,6 +41,21 @@ Track A excludes each fold's held-out people from both detector fitting and hard
 
 Track A reports mean IoU and the shares at IoU ≥ 0.50 and ≥ 0.75. Track B reports accuracy and macro-F1 on annotated crops. Use each command's `--help` for all options. With no output override, the trainers write to `artifacts/track_a/` and `artifacts/track_b/`.
 
+## Local results
+- When track A trained on the full training dataset 
+
+```
+uv run --locked python -m hand_gesture_classification.track_a.train_track_a \
+  --number-of-detector-images 65600 \
+  --number-of-mining-images 5000 \
+  --number-of-verifier-images 20000 \
+  --number-of-test-images 16400 
+```
+It produced mean_iou as 0.7298
+
+- When track B trained on the full dataset then it produced test accuracy of 0.9772
+
+
 ## How Track A finds a hand
 
 Track A takes a full image and returns one hand box. The detector proposes locations, the refiners adjust the edges, and the verifier and ranker help choose the final box.
@@ -124,3 +139,4 @@ uv build
 ```
 
 Before tagging a release, use a fresh checkout with `uv sync --locked`. Point the demo at the intended model artifacts and check an image, a webcam frame, and a frame with no detected hand. Export both full competition CSVs and verify their headers, row counts and ID order against the templates. Record the released commit, artifact paths and matching local evaluation metrics. For an evaluator ZIP, also run an export from the extracted archive.
+
