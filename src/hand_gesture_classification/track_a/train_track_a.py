@@ -22,6 +22,7 @@ from .refiner import MAX_EDGE_SHIFT, apply_refiner, box_features, fit_refiners
 from .verifier import crop_appearance, fit_verifier
 
 SEED = 42
+MAX_REFINER_BOXES_PER_IMAGE = 10
 
 
 def _collect_proposals_for_rows(images: Path, rows: list, booster) -> list[tuple[Any, np.ndarray, np.ndarray]]:
@@ -52,15 +53,18 @@ def _refiner_targets_for_batch(
         current = apply_refiner(boxes, channels, margins, stage1_refiners) if stage1_refiners is not None else boxes
         truth = truth_corners(np.asarray(row.box))
         ious = ious_for_boxes(current, truth)
-        good = ious >= 0.25
-        if good.any():
-            b_good = current[good]
+        good_idx = np.flatnonzero(ious >= 0.25)
+        if len(good_idx):
+            if len(good_idx) > MAX_REFINER_BOXES_PER_IMAGE:
+                top_order = np.argsort(-ious[good_idx], kind="stable")[:MAX_REFINER_BOXES_PER_IMAGE]
+                good_idx = good_idx[top_order]
+            b_good = current[good_idx]
             w = np.maximum(b_good[:, 2] - b_good[:, 0], 1e-6)
             h = np.maximum(b_good[:, 3] - b_good[:, 1], 1e-6)
             targets = np.clip(
                 (truth - b_good) / np.column_stack((w, h, w, h)), -MAX_EDGE_SHIFT, MAX_EDGE_SHIFT
             )
-            ref_x.append(box_features(channels, b_good, margins[good]))
+            ref_x.append(box_features(channels, b_good, margins[good_idx]))
             ref_y.append(targets)
     return (np.vstack(ref_x), np.vstack(ref_y)) if ref_x else None
 
